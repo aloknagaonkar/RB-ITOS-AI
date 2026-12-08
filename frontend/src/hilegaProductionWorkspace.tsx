@@ -98,7 +98,8 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   const stop=startLivePolling(async()=>{
    try{
     const response=await fetch('/api/hilega-production/manual-trade-preview',{
-     headers:{Authorization:'Bearer '+token},signal:controller.signal,cache:'no-store',
+     headers:{Authorization:'Bearer '+token},
+     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),cache:'no-store',
     })
     if(!response.ok)throw new Error('Preview unavailable')
     const value=await response.json()
@@ -125,7 +126,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
    {preview?.side&&<> · {preview.side} · Expiry {preview.expiry} · Entry signal {signalTime} IST</>}
   </p>
   {failed?<p>Live preview feed unavailable.</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
-  <p>{sandbox?(orderEnabled?'Confirmed orders go to Upstox Sandbox and use no real funds.':'Sandbox Buy is unavailable. Check the sandbox token.'):(orderEnabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.')}</p>
+  {preview&&!failed&&<p>{sandbox?(orderEnabled?'Confirmed orders go to Upstox Sandbox and use no real funds.':'Sandbox Buy is unavailable. Check the sandbox token.'):(orderEnabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.')}</p>}
   {orderEnabled&&<label>Lots{' '}
    <select value={lots} disabled={buyPending||!!ticket} onChange={event=>setLots(Number(event.target.value))}>
     <option value={1}>1</option>
