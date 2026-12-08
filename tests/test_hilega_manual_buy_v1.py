@@ -60,7 +60,8 @@ def test_changed_ask_requires_new_review(pilot):
     send.assert_not_called()
 
 
-def test_manual_buy_disabled_by_default(monkeypatch):
+def test_manual_buy_disabled_by_default(monkeypatch, tmp_path):
+    monkeypatch.setattr(buy.Path, "home", lambda: tmp_path)
     monkeypatch.delenv("HILEGA_MANUAL_BUY_ENABLED", raising=False)
     with pytest.raises(buy.ManualBuyBlocked, match="MANUAL_BUY_DISABLED"):
         buy.settings()
