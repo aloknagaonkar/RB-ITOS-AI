@@ -1,6 +1,5 @@
 import {useEffect,useState} from 'react'
-import {fetchLive,startLivePolling,useActiveLiveMarks} from './hilegaLivePolling'
-import {LiveMarkHeaders,LiveMarkCells} from './hilegaActiveLiveMarkCells'
+import {startLivePolling} from './hilegaLivePolling'
 import './hilegaProductionWorkspace.css'
 
 type Snapshot={broker_execution_port?:any;durable_execution?:any;allocation?:any;bridge_health?:any;broker_observation?:any;model:string;workspace_mode:string;source:string;label:string;generated_at:string;control:any;
@@ -26,113 +25,70 @@ async function call(token:string,body?:any,signal?:AbortSignal){
  }catch(e){if(c.signal.aborted)throw new Error(body?'Command acknowledgement unavailable. Check server state; do not assume it succeeded.':'Display connection timed out. Server controls are unaffected.');throw e}
  finally{window.clearTimeout(timer);signal?.removeEventListener('abort',abort)}
 }
-type PreviewLeg = {
- relation_to_atm:number
- instrument_key:string
+type PreviewRow = {
+ offset:number
  strike:number
- exit_timestamp?:string|null
+ signal_premium:number|null
+ ltp:number|null
+ bid:number|null
+ ask:number|null
+ points:number|null
+ quote_at:string|null
 }
-type PreviewTrade = {
- direction:string
- option_side:string
- signal_bar:string
- signal_boundary?:string|null
- pending_exit_boundary?:string|null
- status:string
- expiry:string|null
- legs:PreviewLeg[]
-}
-type PreviewStatus = {
- step_audit_chain_ok?:boolean|null
- directional_mode_active?:boolean
- latest_accepted_record?:{
-  payload?:{decision_timestamp?:string;accepted_events?:string[];reconstructed?:boolean}
- }
+type Preview = {
+ action:string
+ side:'CE'|'PE'|null
+ expiry?:string
+ signal_at?:string
+ action_at?:string|null
+ rows:PreviewRow[]
 }
 
-const shadowBase='/api/live-shadow/hilega-directional'
-const previewTime=new Intl.DateTimeFormat('en-IN',{
- timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,
-})
-const previewSession=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'})
-function timestamp(value:string|null|undefined){
- return value?Date.parse(value):NaN
-}
-
-function ManualTradePreview({clock}:{clock:number}){
- const [feed,setFeed]=useState<{status:PreviewStatus;trades:PreviewTrade[];received:number}|null>(null)
- const [unavailable,setUnavailable]=useState(false)
- const marks=useActiveLiveMarks()
-
+function ManualTradePreview({clock,token}:{clock:number;token:string}){
+ const [preview,setPreview]=useState<Preview|null>(null)
+ const [failed,setFailed]=useState(false)
  useEffect(()=>{
-  let active=true
   const controller=new AbortController()
-  const read=async(path:string)=>{
-   const response=await fetchLive(shadowBase+path,controller.signal)
-   if(!response.ok)throw new Error('Hilega feed unavailable')
-   return response.json()
-  }
   const stop=startLivePolling(async()=>{
    try{
-    const [status,dashboard]=await Promise.all([read('/status?fast=true'),read('/trade-dashboard')])
-    if(!status||!Array.isArray(dashboard?.trades))throw new Error('Invalid trade dashboard')
-    if(active){setFeed({status,trades:dashboard.trades,received:Date.now()});setUnavailable(false)}
+    const response=await fetch('/api/hilega-production/manual-trade-preview',{
+     headers:{Authorization:'Bearer '+token},signal:controller.signal,cache:'no-store',
+    })
+    if(!response.ok)throw new Error('Preview unavailable')
+    const value=await response.json()
+    if(!controller.signal.aborted){setPreview(value);setFailed(false)}
    }catch{
-    if(active)setUnavailable(true)
+    if(!controller.signal.aborted)setFailed(true)
    }
-  },5000)
-  return()=>{active=false;controller.abort();stop()}
- },[])
+  },2000)
+  return()=>{controller.abort();stop()}
+ },[token])
 
- const payload=feed?.status.latest_accepted_record?.payload
- const events=Array.isArray(payload?.accepted_events)?payload.accepted_events:[]
- const signalAt=timestamp(payload?.decision_timestamp)
- const signalAge=clock-signalAt
- const feedFresh=!!feed&&!unavailable&&clock-feed.received<=15000
- const signalFresh=feedFresh&&feed?.status.step_audit_chain_ok===true
-  &&feed.status.directional_mode_active===true&&payload?.reconstructed!==true
-  &&signalAge>=0&&signalAge<=120000
- const currentSession=previewSession.format(clock)
- const trades=(feed?.trades??[]).filter(trade=>{
-  const at=timestamp(trade.signal_boundary??trade.signal_bar)
-  return Number.isFinite(at)&&previewSession.format(at)===currentSession&&Array.isArray(trade.legs)
- })
- const candidates=trades.flatMap(trade=>{
-  const legs=trade.legs.filter(leg=>leg.relation_to_atm===0&&leg.instrument_key)
-  if(legs.length!==1||!['CE','PE'].includes(trade.option_side))return []
-  const leg=legs[0],entryAt=timestamp(trade.signal_boundary)
-  const exitAt=timestamp(trade.pending_exit_boundary??leg.exit_timestamp)
-  const expectedSide=trade.direction==='BULLISH'?'CE':trade.direction==='BEARISH'?'PE':null
-  const confirmedExit=signalFresh&&events.some(event=>typeof event==='string'&&event.includes('EXIT'))
-   &&exitAt===signalAt
-  const confirmedEntry=signalFresh&&events.some(event=>typeof event==='string'&&event.startsWith('ENTRY_'))
-   &&entryAt===signalAt&&trade.status.toUpperCase()==='ACTIVE'&&trade.option_side===expectedSide
-  return [{trade,leg,entryAt,confirmedExit,confirmedEntry}]
- })
- const rows=['CE','PE'].flatMap(side=>{
-  const matches=candidates.filter(row=>row.trade.option_side===side)
-  matches.sort((a,b)=>Number(b.confirmedExit)-Number(a.confirmedExit)
-   ||Number(b.confirmedEntry)-Number(a.confirmedEntry)
-   ||timestamp(b.trade.signal_boundary??b.trade.signal_bar)-timestamp(a.trade.signal_boundary??a.trade.signal_bar))
-  return matches.slice(0,1)
- })
+ const age=(value?:string|null)=>value?clock-Date.parse(value):Infinity
+ const fresh=(row:PreviewRow)=>!failed&&age(row.quote_at)>=0&&age(row.quote_at)<=10000
+ const atm=preview?.rows.find(row=>row.offset===0)
+ const actionAge=age(preview?.action_at)
+ const action=atm&&fresh(atm)&&actionAge>=0&&actionAge<=120000?preview?.action:'WAIT'
+ const signalTime=preview?.signal_at?new Date(preview.signal_at).toLocaleTimeString('en-IN',{
+  timeZone:'Asia/Kolkata',hour12:false,
+ }):'—'
  return <section className="up-panel" aria-label="Manual trade preview">
   <h2>Manual Trade Preview</h2>
-  <p>Strategy signals and shadow option quotes. Review the quote freshness before trading manually.</p>
-  {!feedFresh&&<p role="status">{unavailable||feed?'WAIT — Hilega feed unavailable or stale':'Loading Hilega signals…'}</p>}
-  {feedFresh&&rows.length===0&&<p role="status">WAIT — no CE or PE candidate for today’s session.</p>}
-  {rows.length>0&&<div className="up-scroll"><table><thead><tr>
-   <th>Contract</th><th>Expiry</th><th>Strategy signal</th><th>Signal time (IST)</th><LiveMarkHeaders/>
-  </tr></thead><tbody>{rows.map(({trade,leg,entryAt,confirmedExit,confirmedEntry})=>{
-   const mark=feedFresh?marks.find(trade,leg.instrument_key):undefined
-   const showSignal=!!mark&&(confirmedExit||confirmedEntry)
-   const action=showSignal?(confirmedExit?'SELL TO CLOSE':`BUY ${trade.option_side}`):
-    (confirmedExit||confirmedEntry)?'WAIT — quote unavailable':'WAIT'
-   const at=confirmedExit||confirmedEntry?signalAt:entryAt
-   return <tr key={trade.option_side}>
-    <td>{fmt(leg.strike)} {trade.option_side}</td><td>{fmt(trade.expiry)}</td>
-    <td><strong>{action}</strong></td><td>{Number.isFinite(at)?previewTime.format(at):'—'}</td>
-    <LiveMarkCells mark={mark}/>
+  <p role="status"><strong>{action}</strong>
+   {preview?.side&&<> · {preview.side} · Expiry {preview.expiry} · Entry signal {signalTime} IST</>}
+  </p>
+  {failed?<p>Live preview feed unavailable.</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
+  {!!preview?.rows.length&&<div className="up-scroll"><table><thead><tr>
+   <th>Strike</th><th>Signal premium</th><th>Live LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>
+  </tr></thead><tbody>{preview.rows.map(row=>{
+   const live=fresh(row)
+   const points=live?row.points:null
+   return <tr key={row.offset}>
+    <td>{row.strike} {preview.side} {row.offset===0&&<strong>ATM</strong>}</td>
+    <td>{money(row.signal_premium)}</td><td>{money(live?row.ltp:null)}</td>
+    <td>{money(live?row.bid:null)}</td><td>{money(live?row.ask:null)}</td>
+    <td>{points==null?'Unavailable':`${points>0?'+':''}${points.toFixed(2)}`}</td>
+    <td>{live?`${(age(row.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
    </tr>
   })}</tbody></table></div>}
  </section>
@@ -213,7 +169,7 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
     <p>Library version: {fmt(data.broker_execution_port?.version)}. Current execution route remains the existing simulator. Live broker routing and real funds are not connected. No production activation is available.</p>
    </section>
    <nav className="up-tabs">{['Manual Trade Preview','Overview','Active positions','Orders & fills','Closed trades','Execution settings','Readiness & audit'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}</nav>
-   {tab==='Manual Trade Preview'&&<ManualTradePreview clock={clock}/>}
+   {tab==='Manual Trade Preview'&&<ManualTradePreview clock={clock} token={token}/>}
    {tab==='Overview'&&<section className="up-panel"><h2>Account overview</h2>
     <p>Simulator controls and broker observations are separate. Broker observations cannot submit orders or update the simulator ledger.</p>
     <h3>Upstox account — read-only evidence</h3>

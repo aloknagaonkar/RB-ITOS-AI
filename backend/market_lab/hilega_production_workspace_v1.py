@@ -97,6 +97,49 @@ class Command(BaseModel):
     position_id:str|None=None
     confirmation:str
 
+@router.get('/manual-trade-preview')
+def manual_trade_preview(actor=Depends(authorize)):
+    import httpx
+    from .hilega_directional_live_shadow_ui_v1 import status as directional_status, trade_dashboard
+    from .hilega_manual_trade_preview_v1 import ladder, select_trade, timestamp
+
+    now = datetime.now(timezone.utc)
+    wait = dict(action='WAIT', side=None, rows=[], execution_enabled=False)
+    if mode() != 'SIMULATION_ONLY':
+        return wait
+    state = directional_status(fast=True)
+    if state.get('step_audit_chain_ok') is not True or not state.get('directional_mode_active'):
+        return wait
+    trade = select_trade(trade_dashboard().get('trades', []), now)
+    if trade is None:
+        return wait
+    token = os.getenv('UPSTOX_ACCESS_TOKEN', '')
+    try:
+        rows = ladder(trade, token, now) if token else []
+    except (ValueError, RuntimeError, KeyError, TypeError, httpx.HTTPError):
+        rows = []
+    payload = (state.get('latest_accepted_record') or {}).get('payload') or {}
+    signal = timestamp(payload.get('decision_timestamp'))
+    events = payload.get('accepted_events') or []
+    atm = next((row for row in rows if row['offset'] == 0), {})
+    action = 'WAIT'
+    if signal and payload.get('reconstructed') is not True:
+        age = (datetime.now(timezone.utc) - signal).total_seconds()
+        if 0 <= age <= 120:
+            exit_time = timestamp(trade.get('pending_exit_boundary'))
+            if exit_time is None:
+                exit_time = next((timestamp(leg.get('exit_timestamp')) for leg in trade.get('legs', [])
+                                  if leg.get('relation_to_atm') == 0), None)
+            if signal == exit_time and atm.get('bid') and any('EXIT' in event for event in events):
+                action = 'SELL TO CLOSE'
+            elif (signal == timestamp(trade['signal_boundary']) and trade['status'] == 'ACTIVE'
+                  and atm.get('ask') and any(event.startswith('ENTRY_') for event in events)):
+                action = 'BUY ' + trade['option_side']
+    return dict(wait, action=action, side=trade['option_side'], expiry=trade['expiry'],
+                signal_at=trade['signal_boundary'], action_at=signal.isoformat() if signal else None,
+                rows=rows)
+
+
 @router.get('/execution-preparation/pricing')
 def execution_preparation_pricing(actor=Depends(authorize)):
     if mode()!='SIMULATION_ONLY':
