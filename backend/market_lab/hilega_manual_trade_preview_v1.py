@@ -113,6 +113,6 @@ def ladder(trade, token, now):
     except (ValueError, RuntimeError, KeyError, TypeError, httpx.HTTPError):
         quotes = {}
     assessed = datetime.now(timezone.utc)
-    return [dict(offset=offset, strike=strike, signal_premium=baselines.get(key),
+    return [dict(offset=offset, strike=strike, instrument_key=key, signal_premium=baselines.get(key),
                  **project_quote(quotes.get(key, {}), assessed, baselines.get(key)))
             for offset, strike in strikes for key in (contracts.get((strike, side)),)]

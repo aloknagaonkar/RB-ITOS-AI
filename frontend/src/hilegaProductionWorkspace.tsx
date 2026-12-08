@@ -41,12 +41,52 @@ type Preview = {
  expiry?:string
  signal_at?:string
  action_at?:string|null
+ manual_buy_enabled?:boolean
  rows:PreviewRow[]
+}
+
+type BuyTicket = {
+ id:string
+ strike:number
+ side:string
+ expiry:string
+ reviewed_at:string
+ estimated_debit:string
+ order:{quantity:number;price:number}
 }
 
 function ManualTradePreview({clock,token}:{clock:number;token:string}){
  const [preview,setPreview]=useState<Preview|null>(null)
  const [failed,setFailed]=useState(false)
+ const [ticket,setTicket]=useState<BuyTicket|null>(null)
+ const [buyPending,setBuyPending]=useState(false)
+ const [buyMessage,setBuyMessage]=useState('')
+ async function manualBuy(step:'review'|'confirm', body:object){
+  setBuyPending(true)
+  setBuyMessage('')
+  try{
+   const response=await fetch('/api/hilega-production/manual-buy/'+step,{
+    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify(body),
+   })
+   const result=await response.json()
+   if(!response.ok){
+    if(step==='confirm' && response.status>=500)throw new Error()
+    setBuyMessage(typeof result.detail==='string'?result.detail.replaceAll('_',' '):'Order check failed.')
+   }else if(step==='review'){
+    setTicket(result)
+   }else if(result.status==='ACKNOWLEDGED_NOT_FILLED'){
+    setBuyMessage('Upstox accepted order '+result.order_id+'. Fill unconfirmed. Check the Upstox order book.')
+   }else{
+    setBuyMessage('Submission outcome unresolved. Check the Upstox order book before trying again.')
+   }
+  }catch{
+   setBuyMessage(step==='confirm'?'Submission outcome unresolved. Check the Upstox order book before trying again.':'Order review unavailable.')
+  }finally{
+   if(step==='confirm')setTicket(null)
+   setBuyPending(false)
+  }
+ }
  useEffect(()=>{
   const controller=new AbortController()
   const stop=startLivePolling(async()=>{
@@ -78,8 +118,17 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
    {preview?.side&&<> · {preview.side} · Expiry {preview.expiry} · Entry signal {signalTime} IST</>}
   </p>
   {failed?<p>Live preview feed unavailable.</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
+  <p>{preview?.manual_buy_enabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.'}</p>
+  {buyMessage&&<p role="status">{buyMessage}</p>}
+  {ticket&&<section className="up-panel" aria-label="Review live buy order">
+   <h3>Confirm live buy</h3>
+   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · Estimated debit with fee buffer ₹{ticket.estimated_debit}</p>
+   <button disabled={buyPending||age(ticket.reviewed_at)>45000||failed||!action?.startsWith('BUY ')}
+    onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:'CONFIRM_BUY'})}>Confirm Buy</button>
+   <button disabled={buyPending} onClick={()=>setTicket(null)}>Cancel review</button>
+  </section>}
   {!!preview?.rows.length&&<div className="up-scroll"><table><thead><tr>
-   <th>Strike</th><th>Signal premium</th><th>Live LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>
+   <th>Strike</th><th>Signal premium</th><th>Live LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>{preview.manual_buy_enabled&&<th>Order</th>}
   </tr></thead><tbody>{preview.rows.map(row=>{
    const live=fresh(row)
    const points=live?row.points:null
@@ -89,6 +138,9 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
     <td>{money(live?row.bid:null)}</td><td>{money(live?row.ask:null)}</td>
     <td>{points==null?'Unavailable':`${points>0?'+':''}${points.toFixed(2)}`}</td>
     <td>{live?`${(age(row.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
+    {preview.manual_buy_enabled&&<td><button
+     disabled={buyPending||!!ticket||!live||!row.ask||!action?.startsWith('BUY ')}
+     onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset})}>Review Buy</button></td>}
    </tr>
   })}</tbody></table></div>}
  </section>
@@ -132,7 +184,7 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
   }catch(e){setMessage('Command not confirmed: '+(e as Error).message)}finally{setBusy(false)}
  }
  return <div className="up-production">
-  <div className="up-warning"><strong>PRODUCTION SUBMISSION DISABLED</strong><p>This preparation workspace does not control the current Hilega/Sandbox worker. Controls below apply only to a separate simulator. No real Upstox orders are sent.</p></div>
+  <div className="up-warning"><strong>AUTOMATED PRODUCTION SUBMISSION DISABLED</strong><p>This preparation workspace does not control the current Hilega/Sandbox worker. Simulator controls apply to a separate workspace. Manual Buy availability is shown in the trade preview.</p></div>
   <div className="up-auth">
    <label>Workspace control key<input type="password" autoComplete="off" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Enter locally configured control key"/></label>
    <button disabled={!draft||busy} onClick={()=>{setToken(draft);setDraft('');setData(null);setReceived(0);setError('')}}>Connect</button>

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter,Depends,HTTPException,Request
-from pydantic import BaseModel,ConfigDict
+from pydantic import BaseModel,ConfigDict,Field
 from .hilega_production_foundation.core import Store,SimBroker,Service,Blocked
 from . import hilega_production_broker_observation_v1 as broker_observation
 
@@ -155,7 +155,56 @@ def manual_trade_preview(actor=Depends(authorize)):
     return dict(wait, action=action, side=trade['option_side'], expiry=trade['expiry'],
                 strategy_version=version, signal_at=trade['signal_boundary'],
                 action_at=signal.isoformat() if signal else None,
-                rows=rows)
+                rows=rows, manual_buy_enabled=os.getenv("HILEGA_MANUAL_BUY_ENABLED") == "1")
+
+
+class ManualBuyReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    signal_at: str = Field(max_length=64)
+    offset: int = Field(ge=-5, le=5, strict=True)
+
+
+class ManualBuyConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: UUID
+    confirmation: Literal["CONFIRM_BUY"]
+
+
+def require_manual_workspace():
+    from .hilega_preparation_runtime_v1 import summary
+    workspace = service()
+    snap = workspace.status()
+    stop = snap["durable_execution"]
+    if (snap["control"]["mode"] != "PAUSED" or snap["pending_entry_orders"]
+            or snap["ledger_remaining_quantity"] or stop["stop_requested"]
+            or stop["stop_generation"] != stop["handled_generation"]
+            or summary(workspace.store)["unresolved_preparation_count"]):
+        raise HTTPException(409, "PAUSED_AND_FLAT_WORKSPACE_REQUIRED")
+
+
+def manual_buy_call(operation):
+    import httpx
+    from .hilega_manual_buy_v1 import ManualBuyBlocked
+    try:
+        return operation()
+    except ManualBuyBlocked as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (ValueError, KeyError, TypeError, OSError, httpx.HTTPError):
+        raise HTTPException(503, "MANUAL_BUY_CHECK_UNAVAILABLE") from None
+
+
+@router.post("/manual-buy/review")
+def manual_buy_review(command: ManualBuyReview, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import review
+    require_manual_workspace()
+    return manual_buy_call(lambda: review(manual_trade_preview(actor), command.signal_at, command.offset))
+
+
+@router.post("/manual-buy/confirm")
+def manual_buy_confirm(command: ManualBuyConfirmation, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import confirm
+    return manual_buy_call(lambda: confirm(command.ticket_id.hex,
+        lambda: manual_trade_preview(actor), require_manual_workspace))
 
 
 @router.get('/execution-preparation/pricing')

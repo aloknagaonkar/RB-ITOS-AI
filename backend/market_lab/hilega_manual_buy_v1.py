@@ -1,0 +1,194 @@
+"""Explicitly confirmed single-lot Upstox BUY pilot."""
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+
+from .domain import IST
+from .hilega_execution_port_v1.mapping import draft, place_ack
+from .hilega_manual_trade_preview_v1 import timestamp
+from .hilega_nifty_option_price_grid_v1 import PROFILE, normalized_tick, number
+from .hilega_production_account_adapter_v1 import capture, matches, read_pin
+from .hilega_production_broker_observation_v1 import Client, sanitize
+from .upstox_live_shadow_sources_v1 import UpstoxLiveShadowSourcesV1
+
+URL = "https://api-hft.upstox.com/v3/order/place"
+
+
+class ManualBuyBlocked(ValueError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise ManualBuyBlocked(reason)
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def settings():
+    token = os.getenv("HILEGA_MANUAL_BUY_ACCESS_TOKEN", "")
+    require(os.getenv("HILEGA_MANUAL_BUY_ENABLED") == "1" and token, "MANUAL_BUY_DISABLED")
+    max_debit = number(os.getenv("HILEGA_MANUAL_BUY_MAX_DEBIT_RUPEES", ""))
+    fee = number(os.getenv("HILEGA_MANUAL_BUY_FEE_BUFFER_RUPEES", ""))
+    pin = read_pin(Path.home() / "hilega-private/upstox-account-pin.json")
+    return token, pin, max_debit, fee
+
+
+@contextmanager
+def ledger():
+    root = Path.home() / "hilega-private"
+    path = root / "manual-buy-v1.sqlite"
+    fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
+    os.close(fd)
+    require(path.is_file() and path.stat().st_uid == os.getuid()
+            and path.stat().st_mode & 0o077 == 0, "MANUAL_LEDGER_NOT_PRIVATE")
+    db = sqlite3.connect(path, timeout=5, isolation_level=None)
+    try:
+        db.execute("""CREATE TABLE IF NOT EXISTS manual_buy(
+            id TEXT PRIMARY KEY, scope TEXT NOT NULL, session TEXT NOT NULL,
+            state TEXT NOT NULL, data TEXT NOT NULL, order_id TEXT)""")
+        yield db
+    finally:
+        db.close()
+
+
+def market_window():
+    local = now().astimezone(IST)
+    require(local.weekday() < 5 and time(9, 15) <= local.time() < time(14, 55),
+            "OUTSIDE_MANUAL_ENTRY_WINDOW")
+    return local.date().isoformat()
+
+
+def eligible(quote, signal_at, offset):
+    instant = now()
+    signal = timestamp(quote.get("signal_at"))
+    require(quote.get("signal_at") == signal_at and signal is not None
+            and 0 <= (instant - signal).total_seconds() <= 120
+            and quote.get("side") in {"CE", "PE"}
+            and quote.get("action") == "BUY " + quote["side"], "FRESH_BUY_SIGNAL_REQUIRED")
+    row = next((row for row in quote.get("rows", []) if row.get("offset") == offset), {})
+    stamp = timestamp(row.get("quote_at"))
+    require(row.get("instrument_key") and row.get("ask") and stamp
+            and 0 <= (instant - stamp).total_seconds() <= 10, "FRESH_LIMIT_QUOTE_REQUIRED")
+    return row
+
+
+def review(preview, signal_at, offset):
+    token, pin, cap, fee = settings()
+    session = market_window()
+    row = eligible(preview, signal_at, offset)
+    expiry = date.fromisoformat(preview["expiry"])
+    with httpx.Client(timeout=4, trust_env=False) as client:
+        source = UpstoxLiveShadowSourcesV1(token, client=client)
+        contracts = source.option_contracts("NSE_INDEX|Nifty 50", expiry)
+    matches_contract = [c for c in contracts if c.get("instrument_key") == row["instrument_key"]
+                        and c.get("instrument_type") == preview["side"]
+                        and c.get("expiry") == expiry.isoformat()
+                        and num_strike(c.get("strike_price")) == row["strike"]]
+    require(len(matches_contract) == 1, "EXACT_CONTRACT_REQUIRED")
+    contract = dict(matches_contract[0])
+    for key in ("lot_size", "minimum_lot", "freeze_quantity"):
+        value = number(contract[key])
+        require(value == value.to_integral_value(), "INVALID_CONTRACT_QUANTITY")
+        contract[key] = int(value)
+    order_id = uuid4().hex
+    order = draft(contract, request_id=order_id, side="BUY", lots=1,
+                  as_of=now().isoformat(), order_type="LIMIT", limit_price=row["ask"],
+                  normalized_tick_rupees=normalized_tick(contract, profile=PROFILE))["body"]
+    debit = Decimal(str(order["price"])) * order["quantity"] + fee
+    require(debit <= cap, "MANUAL_DEBIT_CAP_EXCEEDED")
+    eligible(preview, signal_at, offset)
+    ticket = dict(id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"],
+                  side=preview["side"], expiry=expiry.isoformat(), reviewed_at=now().isoformat(),
+                  estimated_debit=str(debit), fee_buffer=str(fee), order=order)
+    with ledger() as db:
+        db.execute("INSERT INTO manual_buy VALUES(?,?,?,?,?,NULL)",
+                   (order_id, pin["scope"], session, "REVIEW", json.dumps(ticket)))
+    return ticket
+
+
+def num_strike(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def submit_to_upstox(token, order):
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+    algo_name = os.getenv("HILEGA_MANUAL_BUY_ALGO_NAME")
+    if algo_name:
+        headers["X-Algo-Name"] = algo_name
+    try:
+        with httpx.Client(timeout=8, follow_redirects=False, trust_env=False) as client:
+            response = client.post(URL, json=order, headers=headers)
+        return place_ack(response.json() if response.is_success else None)
+    except (httpx.HTTPError, ValueError):
+        return place_ack(None)
+
+
+def confirm(ticket_id, preview_provider, workspace_guard):
+    token, pin, cap, fee = settings()
+    with ledger() as db:
+        stored = db.execute("SELECT session,state,data,order_id FROM manual_buy WHERE id=? AND scope=?",
+                            (ticket_id, pin["scope"])).fetchone()
+    require(stored is not None, "ORDER_REVIEW_NOT_FOUND")
+    session, state, data, broker_id = stored
+    if state != "REVIEW":
+        return dict(status=state, order_id=broker_id, fill_confirmed=False)
+    require(session == market_window(), "ORDER_REVIEW_EXPIRED")
+    ticket = json.loads(data)
+    require(0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
+            "ORDER_REVIEW_EXPIRED")
+    workspace_guard()
+    order = ticket["order"]
+    read = Client(token)
+    snapshot = capture(read, pin)
+    require(snapshot.get("status") == "READ_ONLY_CAPTURED"
+            and not snapshot.get("diagnostics", {}).get("issues")
+            and all(o["status"] in {"FILLED", "CANCELLED", "REJECTED"} for o in snapshot["orders"])
+            and all(p["quantity"] == 0 for p in snapshot["positions"]), "ACCOUNT_NOT_VERIFIED_FLAT")
+    funds = sanitize(read.get("funds"), "funds")
+    require(funds["status"] == "PASS", "CURRENT_CASH_UNAVAILABLE")
+    matches(read.get("profile"), pin)
+    debit = Decimal(str(order["price"])) * order["quantity"] + fee
+    require(str(debit) == ticket["estimated_debit"] and debit <= cap
+            and debit <= Decimal(funds["half_cash_preview"]), "CURRENT_CASH_CAP_EXCEEDED")
+    quote = eligible(preview_provider(), ticket["signal_at"], ticket["offset"])
+    require(quote["instrument_key"] == order["instrument_token"]
+            and Decimal(str(quote["ask"])) == Decimal(str(order["price"])),
+            "QUOTE_CHANGED_REVIEW_AGAIN")
+    require(session == market_window()
+            and 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
+            "ORDER_REVIEW_EXPIRED")
+    workspace_guard()
+    with ledger() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT state,order_id FROM manual_buy WHERE id=?", (ticket_id,)).fetchone()
+        if current[0] != "REVIEW":
+            return dict(status=current[0], order_id=current[1], fill_confirmed=False)
+        prior = db.execute("""SELECT 1 FROM manual_buy WHERE scope=? AND
+            (state IN ('SUBMITTING', 'UNKNOWN_REQUIRES_RECONCILIATION') OR
+             (session=? AND state='ACKNOWLEDGED_NOT_FILLED')) LIMIT 1""",
+                           (pin["scope"], session)).fetchone()
+        require(prior is None, "MANUAL_BUY_ALREADY_ATTEMPTED_OR_RECONCILIATION_REQUIRED")
+        require(session == market_window() and
+                0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
+                "ORDER_REVIEW_EXPIRED")
+        db.execute("UPDATE manual_buy SET state='SUBMITTING' WHERE id=?", (ticket_id,))
+        db.commit()
+    ack = submit_to_upstox(token, order)
+    broker_id = ack.get("order_id")
+    state = "ACKNOWLEDGED_NOT_FILLED" if broker_id else "UNKNOWN_REQUIRES_RECONCILIATION"
+    with ledger() as db:
+        db.execute("UPDATE manual_buy SET state=?,order_id=? WHERE id=?", (state, broker_id, ticket_id))
+    return dict(status=state, order_id=broker_id, fill_confirmed=False)
