@@ -31,9 +31,21 @@ def phase(now):
     if t<=walltime(15,30):return 'MARKET'
     return 'OUT_OF_SESSION'
 
-def boundary(now):
-    # Active decision checkpoints use completed 5m bars; labels are five minutes earlier.
-    return now.replace(minute=now.minute//5*5,second=0,microsecond=0)
+def decision_interval(live):
+    # Known RSI releases advertise their completed 3m timeframe in the version.
+    # Preserve the legacy 5m schedule for other strategies.
+    version=str(live.get('strategy_version') or '')
+    return 3 if '-3m-' in version else 5
+
+def boundary(now,interval_minutes=5):
+    if interval_minutes not in (3,5):raise ValueError('UNSUPPORTED_DECISION_INTERVAL')
+    return now.replace(minute=now.minute//interval_minutes*interval_minutes,second=0,microsecond=0)
+
+def expected_checkpoint(now,live):
+    interval=decision_interval(live)
+    cutoff=walltime(15,30) if interval==3 else walltime(14,55)
+    expected=min(boundary(now-timedelta(seconds=90),interval),datetime.combine(now.date(),cutoff,tzinfo=IST))
+    return expected,interval
 
 def inspect_warmup(now,root=Path('data/historical-evidence/hilega-milega-underlying-cache-v1'),repair=False):
     from .hilega_milega_historical_replay_v1 import _read_cache,UNDERLYING,aggregate_exact_5m,load_validated_warmup_1m
@@ -97,7 +109,7 @@ def inspect_local(now):
     if journal.exists():
         try:dispatch=[json.loads(l) for l in journal.read_text().splitlines() if l.strip()]
         except (OSError,ValueError):pass
-    acknowledged={r.get('intent_id') for r in dispatch if r.get('status') in ('ACCEPTED','INTENT_COMPLETE','ENTRY_BLOCKED','SUBMISSION_UNCERTAIN','EXIT_BLOCKED')}
+    acknowledged={r.get('intent_id') for r in dispatch if r.get('status') in ('ACCEPTED','INTENT_COMPLETE','ENTRY_BLOCKED','SUBMISSION_UNCERTAIN','EXIT_BLOCKED') or (r.get('event_type')=='ENTRY' and r.get('status')=='ENTRY_NOT_TRADED')}
     missing=[];recovered=[]
     for r in rows:
         p=r.get('payload') or {};events=p.get('accepted_events') or [];stamp=p.get('decision_timestamp') or r.get('event_time');elapsed=age(now,stamp)
@@ -106,7 +118,7 @@ def inspect_local(now):
             if r.get('status') not in ('PASS','PROCESSED') or elapsed is None or not elapsed>30:continue
             matching=[i for i in intents if i.get('source_sequence')==r.get('sequence') and i.get('event_type')=='ENTRY' and i.get('strategy_id')==sid]
             if not matching or any(i.get('decision')=='WOULD_SUBMIT' and i.get('intent_id') not in acknowledged for i in matching):missing.append(stamp)
-    return dict(latest_decision=((latest or {}).get('payload',{}).get('decision_timestamp') or (latest or {}).get('event_time')),missing_dispatch=sorted(set(missing)),resolved_dispatch=sorted({r.get('event_timestamp') for r in dispatch if r.get('event_type')=='ENTRY' and r.get('status') in ('ACCEPTED','INTENT_COMPLETE','ENTRY_BLOCKED','SUBMISSION_UNCERTAIN')}),recovered_entries=list({r['entry_time']:r for r in recovered}.values()))
+    return dict(latest_decision=((latest or {}).get('payload',{}).get('decision_timestamp') or (latest or {}).get('event_time')),missing_dispatch=sorted(set(missing)),resolved_dispatch=sorted({r.get('event_timestamp') for r in dispatch if r.get('event_type')=='ENTRY' and r.get('status') in ('ACCEPTED','INTENT_COMPLETE','ENTRY_BLOCKED','SUBMISSION_UNCERTAIN','ENTRY_NOT_TRADED')}),recovered_entries=list({r['entry_time']:r for r in recovered}.values()))
 
 def evaluate(now,live,sandbox,warm,local,health,previous):
     day=now.date().isoformat();ph=phase(now);issues=[];checks=[]
@@ -134,14 +146,14 @@ def evaluate(now,live,sandbox,warm,local,health,previous):
         after_grace=now>=datetime.combine(now.date(),walltime(9,21,30),tzinfo=IST)
         if after_grace:
             check('BOOTSTRAP','Hilega bootstrap',bool(live.get('current_session_ready') and live.get('current',{}).get('session_date')==day),'Current-session bootstrap ready' if live.get('current_session_ready') else 'Waiting for current-session bootstrap; previous-session rows are historical')
-            expected=min(boundary(now-timedelta(seconds=90)),datetime.combine(now.date(),walltime(14,55),tzinfo=IST));bar=live.get('current',{}).get('last_completed_bar')
-            try:fresh=datetime.fromisoformat(bar)+timedelta(minutes=5)>=expected
+            expected,interval=expected_checkpoint(now,live);bar=live.get('current',{}).get('last_completed_bar')
+            try:fresh=datetime.fromisoformat(bar)+timedelta(minutes=interval)>=expected
             except (TypeError,ValueError):fresh=False
             check('CANDLES','Completed candles',fresh,f'Latest completed bar {bar or "unavailable"}; expected availability at least {expected.strftime("%H:%M")} IST')
             decision=local.get('latest_decision')
             try:dfresh=datetime.fromisoformat(decision)>=expected
             except (TypeError,ValueError):dfresh=False
-            check('DECISIONS','Decision table',dfresh,f'Latest decision {decision or "unavailable"}; current session required')
+            check('DECISIONS','Decision table',dfresh,f'Latest decision {decision or "unavailable"}; expected at least {expected.strftime("%H:%M")} IST on completed {interval}m schedule (90s processing allowance)')
         for stamp in local.get('missing_dispatch',[]):check('DISPATCH_'+stamp,'Sandbox dispatch',False,'Fresh entry '+stamp+' has no dispatch outcome after 30 seconds')
     success=dict(previous.get('last_successful',{}))
     for c in checks:

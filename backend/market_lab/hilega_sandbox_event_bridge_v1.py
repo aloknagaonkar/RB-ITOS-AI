@@ -169,9 +169,11 @@ class HilegaSandboxEventBridgeV1:
             raise BridgeError("HILEGA_SANDBOX_BRIDGE_OBSERVATION_ENABLED is not 1")
         if not self.config.source.exists():
             raise BridgeError(f"source audit does not exist: {self.config.source}")
-        valid, reason = self.source.verify_chain()
-        if not valid:
-            raise BridgeError(f"source audit integrity failed: {reason}")
+        from .hilega_verified_audit_snapshot_v1 import verified_snapshot, JournalError
+        try:
+            records = verified_snapshot(self.config.source)
+        except JournalError as exc:
+            raise BridgeError(f"source audit integrity failed: {exc}") from None
 
         with self.store.lock:
             existing = self.store.rows()
@@ -186,7 +188,7 @@ class HilegaSandboxEventBridgeV1:
             ignored = 0
             blocked = 0
 
-            for record in self.source.read_all():
+            for record in records:
                 record_strategy = (record.get("payload") or {}).get("strategy_id") or "HILEGA_DIRECTIONAL_SHADOW_V1"
                 active = active_by_strategy.setdefault(record_strategy, {})
                 if record.get("stage") == "DIRECTIONAL_MANUAL_EXIT_RESET":
@@ -301,7 +303,7 @@ class HilegaSandboxEventBridgeV1:
 
             return {
                 "model": MODEL,
-                "source_rows": len(self.source.read_all()),
+                "source_rows": len(records),
                 "written": written,
                 "idempotent_ignored": ignored,
                 "blocked": blocked,

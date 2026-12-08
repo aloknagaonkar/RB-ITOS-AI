@@ -78,7 +78,7 @@ def create_app(engine=None, historical_gateway_factory=None):
     app.include_router(hilega_manual_exit_router)
     app.include_router(hilega_vwap_audit_router)
     app.include_router(hilega_strike_observation_router)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver", "34.14.220.215"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver", "34.14.183.73"])
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(
         CORSMiddleware,
@@ -410,6 +410,18 @@ def create_app(engine=None, historical_gateway_factory=None):
     app.include_router(historical_oi_enrichment_router)
 
     # Development uses Vite proxy; built UI can be served by the same local backend.
+    # API routes must precede the catch-all dashboard mount.
+    from .hilega_rsi_two_route_v1.api import current_session as _hilega_current_replay, previous_session as _hilega_previous_replay, previous_combined_session as _hilega_combined_previous, configuration_session as _hilega_configuration_replay
+    _hilega_replay_paths=app.openapi().get('paths', {})
+    for _path, _endpoint in (
+        ('/api/live-shadow/hilega-rsi-two-route/current-session', _hilega_current_replay),
+        ('/api/live-shadow/hilega-rsi-two-route/previous-session', _hilega_previous_replay),
+        ('/api/live-shadow/hilega-rsi-two-route/previous-combined-session', _hilega_combined_previous),
+        ('/api/live-shadow/hilega-rsi-two-route/configuration-session', _hilega_configuration_replay),
+    ):
+        if _path not in _hilega_replay_paths:
+            app.add_api_route(_path, _endpoint, methods=['GET'])
+    app.openapi_schema=None
     dist = Path("frontend/dist")
     if dist.is_dir():
         app.mount("/", StaticFiles(directory=dist, html=True), name="ui")
@@ -417,3 +429,9 @@ def create_app(engine=None, historical_gateway_factory=None):
 
 
 app = create_app()
+
+# Combined Hilega: frozen previous-strategy comparison in the existing application.
+from .hilega_rsi_two_route_v1.api import previous_session as _hilega_previous_session
+if '/api/live-shadow/hilega-rsi-two-route/previous-session' not in app.openapi().get('paths', {}):
+    app.add_api_route('/api/live-shadow/hilega-rsi-two-route/previous-session', _hilega_previous_session, methods=['GET'])
+    app.openapi_schema=None

@@ -18,6 +18,33 @@ from .session import exact_rows, consume_minutes, session_close_price, is_bounda
 from .warmup import load_warmup, warmup_bars
 STRATEGY_ID = 'HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'
 
+
+EVENT_CONTRACT_ID = "HILEGA_CONFIRMED_DIRECTIONAL_3M_V1"
+
+def event_audit_detail(event):
+    """Copy original event provenance; never infer a missing exit owner."""
+    details = event.details or {}
+    return dict(event_type=event.event_type,event_time=event.event_time.isoformat(),
+        entry_time=event.entry_time.isoformat() if event.entry_time else None,
+        entry_price=event.entry_price,price=event.price,points=event.points,
+        exit_reason=event.exit_reason,policy_id=POLICY_ID,strategy_version=VERSION,
+        qualified_signal_time=details.get('qualified_signal_time'),
+        combined_entry=deepcopy(details.get('combined_entry')),
+        native_trade_id=details.get('native_trade_id'),route_name=details.get('route_name'),
+        exit_policy_owner=details.get('exit_policy_owner'))
+
+def cutoff_audit_context(gate):
+    """Snapshot the matching strategy owner before close clears native state."""
+    engine = getattr(gate, 'native_engine', None)
+    active = getattr(engine, 'active', None)
+    if not isinstance(active, dict):return {}
+    side = {'BULLISH': 'CE', 'BEARISH': 'PE'}.get(gate.owner)
+    if side is None or active.get('side') != side:return {}
+    gate_active = gate.active or {}
+    if active.get('entry_time') != (gate_active.get('time').isoformat() if gate_active.get('time') else None):return {}
+    return deepcopy(dict(native_trade_id=active.get('trade_id'),
+        route_name=active.get('route_name'),exit_policy_owner=active.get('exit_policy_owner')))
+
 class HilegaAlignmentDualExitLiveCoordinator(HilegaWmaGapLiveCoordinatorV2):
     strategy_id = STRATEGY_ID
     decision_interval_minutes = 3
@@ -42,6 +69,7 @@ class HilegaAlignmentDualExitLiveCoordinator(HilegaWmaGapLiveCoordinatorV2):
             fields = audit_fields(self)
             if fields:
                 payload = {**(payload or {}), **fields}
+            payload = {**(payload or {}), 'event_contract_id': EVENT_CONTRACT_ID}
         return super()._audit(now, stage, status, payload, **kwargs)
 
     def _reset_policy_session(self):
@@ -149,9 +177,8 @@ class HilegaAlignmentDualExitLiveCoordinator(HilegaWmaGapLiveCoordinatorV2):
                 'canonical_owner':self.gate.owner,
                 'canonical_bullish_conditions':checks[0],
                 'canonical_bearish_conditions':checks[1],
-                'event_details':[dict(event_type=e.event_type,event_time=e.event_time.isoformat(),entry_price=e.entry_price,
-                    entry_time=e.entry_time.isoformat() if e.entry_time else None,price=e.price,points=e.points,
-                    exit_reason=e.exit_reason,policy_id=POLICY_ID,strategy_version=VERSION,qualified_signal_time=e.details.get('qualified_signal_time') if e.details else None,combined_entry=e.details.get('combined_entry') if e.details else None) for e in events],
+                'event_contract_id':EVENT_CONTRACT_ID,
+                'event_details':[event_audit_detail(e) for e in events],
             },checkpoint=t)
         if not recovered:
             for event in events:
@@ -183,7 +210,8 @@ class HilegaAlignmentDualExitLiveCoordinator(HilegaWmaGapLiveCoordinatorV2):
         self._session_close_retry = None
         if before!='NONE':
             event=StrategyEvent('STRUCTURAL_EXIT_RSI_CROSS_BELOW_WMA21' if before=='BULLISH'
-                else 'STRUCTURAL_EXIT_BEARISH_RSI_CROSS_ABOVE_WMA21',at,None,'ACTIVE','IDLE',exit_reason='SESSION_END_1530')
+                else 'STRUCTURAL_EXIT_BEARISH_RSI_CROSS_ABOVE_WMA21',at,None,'ACTIVE','IDLE',exit_reason='SESSION_END_1530',
+                details=cutoff_audit_context(self.gate))
             closed=self.gate.close(event,at,price)
             if closed:events.append(closed)
         self.canonical.on_session_cutoff(at,price)
@@ -194,7 +222,8 @@ class HilegaAlignmentDualExitLiveCoordinator(HilegaWmaGapLiveCoordinatorV2):
             'cutoff_timestamp':at.isoformat(),'decision_timestamp':at.isoformat(),
             'accepted_events':[e.event_type for e in events],
             'policy_id':POLICY_ID,'strategy_version':VERSION,
-            'event_details':[dict(event_type=e.event_type,event_time=e.event_time.isoformat(),entry_time=e.entry_time.isoformat(),entry_price=e.entry_price,price=e.price,points=e.points,exit_reason=e.exit_reason) for e in events],
+            'event_contract_id':EVENT_CONTRACT_ID,
+            'event_details':[event_audit_detail(e) for e in events],
             'trade_owner_before':before,'trade_owner_after':self.gate.owner,'session_date':now.date().isoformat(),
             'bullish_state':self.directional.bullish.session.name,'bearish_state':self.directional.bearish.session.name,
             'bullish_armed':False,'bearish_armed':False,'last_completed_bar':self._last_bar_ts.isoformat() if self._last_bar_ts else None,

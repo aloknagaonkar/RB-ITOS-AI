@@ -1,3 +1,4 @@
+import HilegaStrategyRuleSummary,{BODY60_LIVE_VERSION} from './hilegaStrategyRuleSummary'
 import HilegaVwapAudit from './hilegaVwapAudit'
 import {sessionDay,dateOptions,recentAuditDays,selectedTradeDay,TradeDateFilter} from './hilegaTradeDates'
 import HilegaPcrWorkspace from './hilegaPcrWorkspace'
@@ -5,7 +6,7 @@ import HilegaPcrAuditCard,{usePcrContext,strikeBias} from './hilegaPcrContext'
 import HilegaExpiryWorkspace from './hilegaExpiryWorkspace'
 import { useEffect, useMemo, useState, useRef } from 'react'
 import {fetchLive,startLivePolling,useActiveLiveMarks} from './hilegaLivePolling'
-import {LiveMarkHeaders,LiveMarkCells,LiveTradeTotal} from './hilegaActiveLiveMarkCells'
+import {LiveMarkHeaders,LiveMarkCells,LiveTradeTotal,LivePremiumCells} from './hilegaActiveLiveMarkCells'
 import HilegaDecisionTable,{type HilegaAudit} from './hilegaDecisionTable'
 import {overlayDirectionalTradeMarkers} from './hilegaDirectionalTradeMarkerOverlay'
 import {augmentDirectionalRowsWithTrades,overlayDirectionalAuditReports} from './hilegaDirectionalAuditOverlay'
@@ -16,6 +17,7 @@ import './liveShadow.css'
 type Direction='BULLISH'|'BEARISH'|'NONE'|string
 
 type DirectionalStatus = {
+  strategy_version?:string
   strategy_id:string
   selected_live_shadow_strategy:string|null
   directional_mode_active:boolean
@@ -290,16 +292,16 @@ export default function HilegaMilegaShadow(){
       const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
       const dr=await fetchLive('/api/live-shadow/hilega-directional-candles/live?audit_only=true&session_date='+day,controller.signal)
       if(!dr.ok)throw new Error('Decision audit HTTP '+dr.status+': '+await dr.text())
-      const directional=await dr.clone().json()
+      const directional=await dr.json()
       const combined=(directional.rows??[]).some((r:any)=>r.strategy_id==='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT')
       const results=await Promise.allSettled([
         combined?Promise.resolve([] as AuditReport[]):getBullish<AuditReport[]>('/audit-index?limit=200'),
-        Promise.resolve(dr),
+        Promise.resolve(directional),
       ])
       let errors:string[]=[]
       if(results[0].status==='fulfilled')auditBaseRef.current=results[0].value as HilegaAudit[]
       else errors.push('base audit: '+String(results[0].reason))
-      if(results[1].status==='fulfilled'&&results[1].value.ok){directionalRef.current=(await results[1].value.json()).rows??[]}
+      if(results[1].status==='fulfilled'){directionalRef.current=results[1].value.rows??[]}
       else errors.push('directional audit request failed')
       if(errors.length===2)throw new Error(errors.join(' · '))
       const a=auditBaseRef.current;const d=dashboardRef.current??({trades:[]} as unknown as Dashboard)
@@ -366,10 +368,10 @@ export default function HilegaMilegaShadow(){
     {modeSelector}
     {error&&<div className="banner error">{error}</div>}
 
-    <div className="shadow-safety"><b>Active strategy: {status?.selected_live_shadow_strategy??'Loading'}</b><span>Structural exit · exit-first processing</span></div>
+    <div className="shadow-safety"><b>Active strategy: {status?.selected_live_shadow_strategy??'Loading'}</b><span>{status?.strategy_version===BODY60_LIVE_VERSION?'v1.4 · Normal BODY60 + zone follow-up + old Hilega in-zone':'Structural exit · exit-first processing'}</span></div>
     {['HILEGA_WMA_GAP_V2_LIVE_SHADOW','HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'].includes(status?.selected_live_shadow_strategy??'')&&<section className="panel">
       <h2>{status?.selected_live_shadow_strategy} · entry decision audit</h2>
-      <p>Completed 3-minute RSI Two Route: Normal Route needs any two RSI votes plus WMA21(RSI9); WMA_bypass needs all five RSI votes. Directional candle colour and EMA30 High/Low price checks apply to both. Existing trade cards and manual controls remain below.</p>
+      <HilegaStrategyRuleSummary version={status?.strategy_version}/>
       <div style={{overflowX:'auto'}}><table><thead><tr><th>Decision time</th><th>Direction</th><th>Route</th><th>RSI votes</th><th>Close</th><th>EMA30 High</th><th>EMA30 Low</th><th>WMA21 RSI9</th><th>Decision / blockers</th></tr></thead>
       <tbody>{gapChecks.slice().reverse().map((r,i)=>{const p=r.payload??{},f=p.frame??{};return <tr key={r.record_hash??i}><td>{tm(p.decision_timestamp)}</td><td>{p.direction}</td><td>{p.route_name??'—'}</td><td>{p.rsi_pass_count??'—'}/5</td><td>{num(f.close)}</td><td>{num(f.ema30_high)}</td><td>{num(f.ema30_low)}</td><td>{num(f.wma21_rsi9)}</td><td>{p.status} · {(p.reasons??[]).join(', ')||'All entry rules passed'}</td></tr>})}</tbody></table></div>
       {!gapChecks.length&&<p>No current-session V2 evaluations yet.</p>}
@@ -416,7 +418,7 @@ export default function HilegaMilegaShadow(){
             </div>{t.direction==='BULLISH'&&<button onClick={()=>void openTradeAudit(t.signal_bar)}>{isOpen?'Hide audit':'Audit ▾'}</button>}</div>
             <LiveTradeTotal trade={t} find={liveMarks.find}/>
             {t.issue&&<div className="hilega-dashboard-warning">Data limitation: {t.issue}</div>}
-            {t.legs.length>0&&<div className="shadow-table-scroll"><table className="shadow-table hilega-economics-table"><thead><tr><th>{side}</th><th>Entry time</th><th>Entry premium</th><th>Latest premium</th><th>Current pts</th><th>Current %</th><th>Combined bias</th><th>MFE</th><th>MAE</th><LiveMarkHeaders/></tr></thead><tbody>{t.legs.map(l=><tr key={l.instrument_key}><td>{role(l.relation_to_atm)} · {num(l.strike,0)} {side}</td><td>{tm(l.entry_timestamp)}</td><td>{num(l.entry_open)}</td><td>{num(l.latest_close)}</td><td className={l.current_points==null?'':l.current_points>=0?'positive':'negative'}>{signed(l.current_points)}</td><td>{l.current_return_pct==null?'—':`${signed(l.current_return_pct)}%`}</td><td>{strikeBias(activePcr,l.strike,l.instrument_key)}</td><td>{num(l.mfe_points)}</td><td>{num(l.mae_points)}</td><LiveMarkCells mark={liveMarks.find(t,l.instrument_key)}/></tr>)}</tbody></table></div>}
+            {t.legs.length>0&&<div className="shadow-table-scroll"><table className="shadow-table hilega-economics-table"><thead><tr><th>{side}</th><th>Entry time</th><th>Entry premium</th><th>Latest premium</th><th>Current pts</th><th>Current %</th><th>Combined bias</th><th>MFE</th><th>MAE</th><LiveMarkHeaders/></tr></thead><tbody>{t.legs.map(l=><tr key={l.instrument_key}><td>{role(l.relation_to_atm)} · {num(l.strike,0)} {side}</td><td>{tm(l.entry_timestamp)}</td><td>{num(l.entry_open)}</td><LivePremiumCells leg={l} mark={liveMarks.find(t,l.instrument_key)}/><td>{strikeBias(activePcr,l.strike,l.instrument_key)}</td><td>{num(l.mfe_points)}</td><td>{num(l.mae_points)}</td><LiveMarkCells mark={liveMarks.find(t,l.instrument_key)}/></tr>)}</tbody></table></div>}
             {isOpen&&<div className="hilega-inline-audit"><h3>Full detailed bullish audit · {t.signal_bar}</h3>{auditLoading&&<p>Refreshing detailed audit…</p>}{detail&&<AuditDetail r={detail}/>}</div>}
           </article>
         })}

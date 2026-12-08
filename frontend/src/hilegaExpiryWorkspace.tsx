@@ -15,7 +15,7 @@ export default function HilegaExpiryWorkspace(){
   useEffect(()=>{let active=true,busy=false;let controller:AbortController|null=null
     const poll=async()=>{if(busy||document.hidden)return;busy=true;controller=new AbortController();const timer=setTimeout(()=>controller?.abort(),15000)
       try{const fetchJson=async(url:string)=>{const r=await fetch(url,{signal:controller!.signal,cache:'no-store'});if(!r.ok)throw new Error(`HTTP ${r.status}`);return r.json()}
-        const [a,b]=await Promise.allSettled([fetchJson('/api/live-shadow/hilega-directional/status'),fetchJson('/api/live-shadow/hilega-upstox-sandbox/dashboard')])
+        const [a,b]=await Promise.allSettled([fetchJson('/api/live-shadow/hilega-directional/status?fast=true'),fetchJson('/api/live-shadow/hilega-upstox-sandbox/dashboard')])
         if(!active)return
         if(a.status==='fulfilled'){setStatus(a.value);setChecked(Date.now())}else setStatus(null)
         if(b.status==='fulfilled')setSandbox(b.value);else setSandbox(null)

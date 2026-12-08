@@ -1,9 +1,8 @@
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useMemo,useState,useRef} from 'react'
 import HilegaDecisionTable,{type HilegaAudit} from './hilegaDecisionTable'
 import {overlayDirectionalAuditReports} from './hilegaDirectionalAuditOverlay'
 import HilegaDirectionalReplayTrades from './hilegaDirectionalReplayTrades'
 import HilegaReplayTradeLedger from './hilegaReplayTradeLedger'
-import {replayPerformance} from './hilegaReplayPerformance'
 import './hilegaHistoricalReplay.css'
 
 type Session={
@@ -34,10 +33,10 @@ const shortTime=(v:string)=>{
 }
 
 export default function HilegaHistoricalReplay(){
+  const loadSequence=useRef(0)
   const [sessions,setSessions]=useState<Session[]>([])
   const [selectedDate,setSelectedDate]=useState('')
-  const [inputBasis,setInputBasis]=useState<'LOCAL'|'VALIDATED'>('LOCAL')
-  const [strategyVersion,setStrategyVersion]=useState<'LIVE'|'V1'|'V2'|'V2_ALIGN'>('V2_ALIGN')
+  const [strategyVersion,setStrategyVersion]=useState<'LIVE'|'CURRENT'|'V1'|'V2'|'V2_ALIGN'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'NORMAL60'|'NORMAL60FOLLOW'>('LIVE')
   const [data,setData]=useState<Response|null>(null)
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
@@ -61,7 +60,7 @@ export default function HilegaHistoricalReplay(){
       const body=await r.json()
       const rows:Session[]=body.sessions??[]
       setSessions(rows)
-      setSelectedDate(prev=>rows.some(x=>x.session_date===prev)?prev:(rows[0]?.session_date??''))
+      setSelectedDate(prev=>prev||(rows[0]?.session_date??''))
     }catch(e){if(!silent)setError(String(e))}
     finally{if(!silent)setRefreshing(false)}
   }
@@ -76,7 +75,7 @@ export default function HilegaHistoricalReplay(){
         if(!active)return
         const rows:Session[]=body.sessions??[]
         setSessions(rows)
-        setSelectedDate(prev=>rows.some(x=>x.session_date===prev)?prev:(rows[0]?.session_date??''))
+        setSelectedDate(prev=>prev||(rows[0]?.session_date??''))
       }catch(e){if(active)setError(String(e))}
     }
     void run()
@@ -88,53 +87,49 @@ export default function HilegaHistoricalReplay(){
 
   async function load(){
     if(!selectedDate)return
+    const sequence=++loadSequence.current
     setBusy(true);setError('');setPlaying(false);setData(null);setCursor(0)
     try{
-      const strategyTestUrl=`/api/live-shadow/hilega-historical/strategy-test?session_date=${encodeURIComponent(selectedDate)}`
-      const sessionUrl=`/api/live-shadow/hilega-historical/session?session_date=${encodeURIComponent(selectedDate)}`
-      const v1Url=`${strategyTestUrl}&strategy=V1`
-      const [r,dr,mr,ar,cr]=await Promise.all([
-        fetch(strategyVersion==='V2_ALIGN' ? `${strategyTestUrl}&strategy=V2_ALIGN&input_basis=${inputBasis}` : strategyVersion==='V2' ? strategyTestUrl : strategyVersion==='V1' ? v1Url : sessionUrl),
-        (strategyVersion==='V2'||strategyVersion==='V2_ALIGN')
-          ? Promise.resolve({ok:false} as globalThis.Response)
-          : fetch(`/api/live-shadow/hilega-directional-candles/historical?session_date=${encodeURIComponent(selectedDate)}`),
-        strategyVersion==='V2' ? Promise.resolve(null) : fetch(strategyTestUrl).catch(()=>null),
-        strategyVersion==='V2_ALIGN' ? Promise.resolve(null) : fetch(`${strategyTestUrl}&strategy=V2_ALIGN`).catch(()=>null),
-        fetch(`/api/live-shadow/hilega-historical/comparison-metrics?session_date=${encodeURIComponent(selectedDate)}&input_basis=${inputBasis}`).catch(()=>null),
-      ])
+      const recorded=strategyVersion==='LIVE'
+      const current=strategyVersion==='CURRENT'
+      const frozen=strategyVersion==='PREVIOUS'
+      const encoded=encodeURIComponent(selectedDate)
+      const comparison=strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'
+      const url=strategyVersion==='COMBINED13'
+        ? `/api/live-shadow/hilega-rsi-two-route/previous-combined-session?session_date=${encoded}`
+        : comparison
+        ? `/api/live-shadow/hilega-rsi-two-route/configuration-session?session_date=${encoded}&configuration=${strategyVersion==='NORMAL60'?'NORMAL_BODY60':'NORMAL_BODY60_FOLLOWUP'}`
+        : current
+        ? `/api/live-shadow/hilega-rsi-two-route/current-session?session_date=${encoded}`
+        : frozen
+        ? `/api/live-shadow/hilega-rsi-two-route/previous-session?session_date=${encoded}`
+        : recorded
+        ? `/api/live-shadow/hilega-historical/session?session_date=${encoded}&source=DIRECTIONAL_LIVE_SHADOW`
+        : `/api/live-shadow/hilega-historical/strategy-test?session_date=${encoded}&strategy=${encodeURIComponent(strategyVersion)}`
+      const r=await fetch(url)
       if(!r.ok)throw new Error(`Session HTTP ${r.status}: ${await r.text()}`)
       const body=await r.json() as Response
-      if(dr.ok && body.source!=='RECOVERED_HISTORICAL_REPLAY'){
-        const directional=await dr.json()
-        body.reports=overlayDirectionalAuditReports(body.reports??[],directional.rows??[])
-        body.report_count=body.reports.length
+      if(recorded && !['LIVE_SHADOW','DIRECTIONAL_LIVE_SHADOW','PHASE7D'].includes(body.source))
+        throw new Error('No recorded live evidence for this date. Choose Current Strategy (Replay) or a Previous Strategy for a reconstruction; replay outcomes are not live records.')
+      if(recorded){
+        const dr=await fetch(`/api/live-shadow/hilega-directional-candles/historical?session_date=${encodeURIComponent(selectedDate)}`)
+        if(dr.ok){
+          const directional=await dr.json()
+          const rows=(directional.rows??[]).filter((row:any)=>(body.reports??[]).some((report:any)=>report.checkpoint===row.bar_timestamp && (!report.strategy?.strategy_version || report.strategy.strategy_version===row.strategy_version)))
+          body.reports=overlayDirectionalAuditReports(body.reports??[],rows)
+          body.report_count=body.reports.length
+        }
       }
-      // Independent metrics requests never replace the selected strategy's audit.
-      const readMetrics=async(response:globalThis.Response|null,own:Response|null)=>{
-        if(own)return {data:own,error:''}
-        if(!response)return {data:null,error:'Metrics request could not be completed'}
-        if(!response.ok)return {data:null,error:`Metrics HTTP ${response.status}: ${await response.text()}`}
-        try{return {data:await response.json() as Response,error:''}}
-        catch{return {data:null,error:'Invalid metrics response'}}
-      }
-      const baseline=await readMetrics(mr,strategyVersion==='V2'?body:null)
-      const alignment=await readMetrics(ar,strategyVersion==='V2_ALIGN'?body:null)
-      body.performance_summary=replayPerformance(selectedDate,body,baseline.data,alignment.data,baseline.error,alignment.error)
-      const independent=await readMetrics(cr,null)
-      if(independent.data?.session_date===selectedDate)body.performance_summary=independent.data.performance_summary
-      if(strategyVersion!=='V2_ALIGN' && baseline.data)body.comparison=baseline.data.comparison
-      body.strategy_version=strategyVersion==='V2_ALIGN' ? body.strategy_version : strategyVersion==='LIVE'
-        ? 'LIVE_RECORDED_V1'
-        : strategyVersion==='V1' ? 'HILEGA_V1_REPLAY' : 'HILEGA_WMA_GAP_V2_REPLAY'
-      setData(body)
-    }catch(e){setError(String(e))}finally{setBusy(false)}
+      // Keep recorded strategy versions and the selected evidence source intact.
+      if(sequence===loadSequence.current)setData(body)
+    }catch(e){if(sequence===loadSequence.current)setError(String(e))}finally{if(sequence===loadSequence.current)setBusy(false)}
   }
 
   useEffect(()=>{
     if(selectedDate)void load()
   // A selected date is a complete replay request; no separate Load click is required.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[selectedDate,strategyVersion,inputBasis])
+  },[selectedDate,strategyVersion])
 
   useEffect(()=>{
     if(!selectedDate||strategyVersion!=='LIVE'||selected?.status==='COMPLETE')return
@@ -174,7 +169,7 @@ export default function HilegaHistoricalReplay(){
 
   return <section className="hime-replay" aria-label="Hilega historical replay">
     <h3>Hilega-Milega · Session Replay</h3>
-    <p>Review recorded live decisions, canonical Hilega v1, WMA-gap v2 and the active RSI Two Route confirmed-midpoint replay using the shared audit flow. Replay views never change live behavior or submit orders.</p>
+    <p>Live Recorded shows the strategy that actually ran on the selected date. Current Strategy (Replay) tests the installed combined strategy on a selected date. Previous Strategy retains the earlier Hilega, WMA-gap, legacy alignment and frozen RSI choices. Backtests never submit orders or relabel live history.</p>
 
     <div className="hime-controls">
       <label>Session date <select aria-label="Hilega historical session" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}>
@@ -183,13 +178,23 @@ export default function HilegaHistoricalReplay(){
           {s.session_date} · {s.evidence_level} · {s.source}{s.ce_available?' · CE':''}
         </option>)}
       </select></label>
-      <label>Strategy <select aria-label="Hilega historical strategy" value={strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'LIVE'|'V1'|'V2'|'V2_ALIGN')}>
-        <option value="LIVE">Existing live strategy (recorded)</option>
+      <label>Strategy <select aria-label="Hilega historical strategy" value={['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)?'PREVIOUS':strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'LIVE'|'CURRENT'|'PREVIOUS')}>
+        <option value="LIVE">Live Recorded</option>
+        <option value="CURRENT">Current Strategy (Replay)</option>
+        <option value="PREVIOUS">Previous Strategy</option>
+      </select></label>
+      {['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)&&<label>Previous strategy <select aria-label="Previous Hilega strategy" value={strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'V1'|'V2'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'NORMAL60'|'NORMAL60FOLLOW')}>
+        <option value="COMBINED13">Combined Hilega — previous live strategy (1.3.0)</option>
+        <option value="NORMAL60">Normal-only BODY60 (comparison)</option>
+        <option value="NORMAL60FOLLOW">Normal BODY60 + zone follow-up (comparison)</option>
+        <option value="PREVIOUS">RSI exit + EMA zones — Moderate every entry (1.1.0)</option>
         <option value="V1">Hilega v1 (canonical historical replay)</option>
         <option value="V2">WMA-gap V2 (historical observation)</option>
-        <option value="V2_ALIGN">RSI Two Route — Normal Route + WMA_bypass</option>
-      </select></label>
-      {strategyVersion==='V2_ALIGN'&&<label>Replay inputs <select value={inputBasis} onChange={e=>setInputBasis(e.target.value as 'LOCAL'|'VALIDATED')}><option value="LOCAL">Local candle cache</option><option value="VALIDATED">Validated research inputs</option></select></label>}
+        <option value="V2_ALIGN_LEGACY">Hilega alignment + dual exit (legacy)</option>
+      </select></label>}
+      {strategyVersion!=='LIVE'&&<label>Replay date <input aria-label="Historical replay date" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></label>}
+      {strategyVersion==='CURRENT'&&<span>Normal BODY60 + zone follow-up + old Hilega directional confirmation · route-owned exits</span>}
+      {strategyVersion==='PREVIOUS'&&<span>Reconstructed from local candles · preserved version 1.1.0</span>}
       <button onClick={()=>void load()} disabled={!selectedDate||busy}>{busy?'Loading…':'Reload session'}</button>
       <button onClick={()=>void refreshSessions()} disabled={refreshing}>{refreshing?'Refreshing…':'Refresh sessions'}</button>
     </div>
@@ -209,7 +214,7 @@ export default function HilegaHistoricalReplay(){
         <span>Loaded from: {data.source}</span>
         <span>Strategy: {data.strategy_version??strategyVersion}</span>
         <span>Evidence: {data.evidence_level}</span>
-        {strategyVersion==='V2_ALIGN'&&<span>Inputs: {data.manifest?.input_basis??'LOCAL CANDLE CACHE'} · Warmup sessions: {data.manifest?.warmup_sessions??'see source manifest'}</span>}
+        {(strategyVersion==='PREVIOUS'||strategyVersion==='COMBINED13'||strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'||strategyVersion==='CURRENT')&&<span>Inputs: {data.manifest?.input_basis??'LOCAL CANDLE CACHE'} · Warmup sessions: {data.manifest?.warmup_sessions??'see source manifest'}</span>}
         <span>CE: {data.ce_available?'AVAILABLE':'NOT RECORDED'}</span>
         <span>Checkpoints: {reports.length}</span>
         <span>Audit chain: {data.audit_chain_ok===null?'N/A':data.audit_chain_ok?'PASS':'FAIL'}</span>
@@ -250,8 +255,8 @@ export default function HilegaHistoricalReplay(){
         </>}
       </div>
 
-      {strategyVersion==='V2_ALIGN' ? <HilegaReplayTradeLedger data={data} visibleUntil={until}/> : <>
-      {data?.source==='RECOVERED_HISTORICAL_REPLAY' ? <section className="panel"><h4>Recovered NIFTY trades · no option fills</h4><div style={{overflowX:'auto'}}><table><thead><tr><th>Direction</th><th>Signal candle</th><th>Decision</th><th>Entry time</th><th>Entry NIFTY</th><th>Exit candle</th><th>Exit NIFTY</th><th>Points</th><th>Canonical points</th></tr></thead><tbody>{((data as any).recovered_trades??[]).map((r:any)=><tr key={r.trade_id}><td>{r.direction}</td><td>{shortTime(r.entry_timestamp)}</td><td>{strategyVersion==='V1'?'ENTRY':r.candidate_decision}</td><td>{strategyVersion==='V1'?shortTime(r.entry_timestamp):r.candidate_entry_timestamp?shortTime(r.candidate_entry_timestamp):'—'}</td><td>{strategyVersion==='V1'?Number(r.entry_price).toFixed(2):r.candidate_entry_price==null?'—':Number(r.candidate_entry_price).toFixed(2)}</td><td>{shortTime(r.exit_timestamp)}</td><td>{Number(r.exit_price).toFixed(2)}</td><td>{strategyVersion==='V1'?Number(r.canonical_points).toFixed(2):r.candidate_points==null?'Not entered':Number(r.candidate_points).toFixed(2)}</td><td>{Number(r.canonical_points).toFixed(2)}</td></tr>)}</tbody></table></div><p>Denied V2 rows show the original canonical exit for comparison, not a V2 exit. Times are candle labels; no fees or slippage included.</p></section> : <HilegaDirectionalReplayTrades sessionDate={selectedDate} />}
+      {(strategyVersion==='PREVIOUS'||strategyVersion==='COMBINED13'||strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'||strategyVersion==='CURRENT'||strategyVersion==='V2_ALIGN_LEGACY') ? <HilegaReplayTradeLedger data={data} visibleUntil={until}/> : <>
+      {data?.source==='RECOVERED_HISTORICAL_REPLAY' ? <section className="panel"><h4>Recovered NIFTY trades · no option fills</h4><div style={{overflowX:'auto'}}><table><thead><tr><th>Direction</th><th>Signal candle</th><th>Decision</th><th>Entry time</th><th>Entry NIFTY</th><th>Exit candle</th><th>Exit NIFTY</th><th>Points</th><th>Canonical points</th></tr></thead><tbody>{((data as any).recovered_trades??[]).map((r:any)=><tr key={r.trade_id}><td>{r.direction}</td><td>{shortTime(r.entry_timestamp)}</td><td>{strategyVersion==='V1'?'ENTRY':r.candidate_decision}</td><td>{strategyVersion==='V1'?shortTime(r.entry_timestamp):r.candidate_entry_timestamp?shortTime(r.candidate_entry_timestamp):'—'}</td><td>{strategyVersion==='V1'?Number(r.entry_price).toFixed(2):r.candidate_entry_price==null?'—':Number(r.candidate_entry_price).toFixed(2)}</td><td>{shortTime(r.exit_timestamp)}</td><td>{Number(r.exit_price).toFixed(2)}</td><td>{strategyVersion==='V1'?Number(r.canonical_points).toFixed(2):r.candidate_points==null?'Not entered':Number(r.candidate_points).toFixed(2)}</td><td>{Number(r.canonical_points).toFixed(2)}</td></tr>)}</tbody></table></div><p>Denied V2 rows show the original canonical exit for comparison, not a V2 exit. Times are candle labels; no fees or slippage included.</p></section> : strategyVersion==='LIVE' ? <HilegaDirectionalReplayTrades sessionDate={selectedDate} /> : <p>Selected historical strategy: entries, exits and blocked signals are shown in the candle audit below.</p>}
 
       </>}
       <HilegaDecisionTable key={`${selectedDate}-${data.source}-${step?'step':'full'}`} reports={reports}

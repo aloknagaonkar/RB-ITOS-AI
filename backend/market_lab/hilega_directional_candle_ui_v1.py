@@ -524,6 +524,24 @@ def _policy_display_records(records, day):
     return chosen, selected, list(dict.fromkeys(versions))
 
 
+def _recorded_rsi_display_bar(payload):
+    """Read one completed strategy frame; never mix in the trailing minute."""
+    import math
+    fields = ("open", "high", "low", "close", "volume")
+    missing = dict.fromkeys(fields)
+    frame = payload.get("price_ema_frame")
+    if not isinstance(frame, dict):
+        return missing
+    values = [frame.get(key) for key in fields[:4]]
+    if any(isinstance(v, bool) or not isinstance(v, (int, float))
+           or not math.isfinite(v) or v <= 0 for v in values):
+        return missing
+    o, h, l, c = values
+    if not l <= min(o, c) <= max(o, c) <= h:
+        return missing
+    return {key: frame.get(key) for key in fields}
+
+
 def build_live_directional_candles(session_date: str | None = None, *, audit_only: bool = False) -> dict[str, Any]:
     day = session_date or _latest_live_session()
     if not day:
@@ -610,10 +628,14 @@ def build_live_directional_candles(session_date: str | None = None, *, audit_onl
             row["opposite_confirmation"] = payload.get("opposite_confirmation")
             row["exit_warning_time"] = payload.get("exit_warning_time")
             row["indicator_timestamp"] = payload.get("bar_timestamp")
-            minute_bar = (payload.get("price_ema_frame") if payload.get("policy_id")=="BULLISH_GAP2_FULL_WMA2" else payload.get("minute_ohlcv")) or {}
-            for field in ("open", "high", "low", "volume"):
-                if field in minute_bar:
-                    row[field] = minute_bar[field]
+            if (payload.get("strategy_id") == "HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT"
+                    and payload.get("decision_interval_minutes") == 3):
+                row.update(_recorded_rsi_display_bar(payload))
+            else:
+                minute_bar = (payload.get("price_ema_frame") if payload.get("policy_id")=="BULLISH_GAP2_FULL_WMA2" else payload.get("minute_ohlcv")) or {}
+                for field in ("open", "high", "low", "volume"):
+                    if field in minute_bar:
+                        row[field] = minute_bar[field]
         row.update({
             "owner_before": payload.get("trade_owner_before"),
             "owner_after": payload.get("trade_owner_after"),

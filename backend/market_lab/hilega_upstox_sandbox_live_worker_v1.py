@@ -26,6 +26,7 @@ from .hilega_upstox_sandbox_execution_v1 import (
     SandboxConfig,
     UpstoxTransport,
 )
+from .hilega_single_order_fills_v1 import order_states, trade_state
 
 
 MODEL = "HILEGA_UPSTOX_SANDBOX_LIVE_WORKER_V1"
@@ -241,10 +242,11 @@ class HilegaUpstoxSandboxLiveWorkerV1:
             self._engage_kill_switch(control, f"SANDBOX_CONFIG_INVALID:{exc}")
             raise LiveWorkerError(str(exc)) from exc
 
-        bridge = HilegaSandboxEventBridgeV1(
-            BridgeConfig(True, Path(os.getenv("HILEGA_SANDBOX_BRIDGE_SOURCE", str(DEFAULT_SOURCE))),
-                         Path(os.getenv("HILEGA_SANDBOX_BRIDGE_OUTPUT", str(DEFAULT_OUTPUT))))
-        )
+        bridge = HilegaSandboxEventBridgeV1(BridgeConfig(
+            True,
+            Path(os.getenv("HILEGA_SANDBOX_BRIDGE_SOURCE", str(DEFAULT_SOURCE))),
+            Path(os.getenv("HILEGA_SANDBOX_BRIDGE_OUTPUT", str(DEFAULT_OUTPUT))),
+        ))
         bridge_result = bridge.run_once()
         intents = IntentStore(bridge.config.output).rows()
         terminal = self.dispatch.terminal_intent_ids()
@@ -260,93 +262,121 @@ class HilegaUpstoxSandboxLiveWorkerV1:
         sent = 0
         skipped = 0
         executor = self.executor_factory(sandbox)
-        for intent in eligible:
-            from .hilega_sandbox_prearm_exit_guard_v1 import is_prearm_exit
-            if is_prearm_exit(intent, intents, control, self.dispatch.rows()):
-                self.dispatch.append({
-                    "model": MODEL, "intent_id": intent["intent_id"],
-                    "trade_id": intent["trade_id"], "event_type": "EXIT",
-                    "event_timestamp": intent["event_timestamp"],
-                    "direction": intent["direction"], "session_date": session_date,
-                    "source_sequence": intent["source_sequence"],
-                    "status": "SKIPPED_PRE_ARM_TRADE_EXIT", "terminal": True,
-                    "reason": "Matching shadow entry preceded arming; no Sandbox submission exists",
-                    "sandbox_only": True, "broker_called": False,
-                    "live_order_sent": False, "timestamp": now.isoformat(),
-                })
-                skipped += 1
-                continue
-            accepted = self.dispatch.accepted_orders(session_date)
-            if len(accepted) >= int(control["max_orders"]):
-                self._engage_kill_switch(control, "SESSION_ORDER_LIMIT_REACHED")
-                raise LiveWorkerError("session order limit reached")
-            open_trade = self.dispatch.open_trade(session_date)
-            if intent["event_type"] == "ENTRY" and open_trade is not None:
-                self._engage_kill_switch(control, "OVERLAPPING_ENTRY_BLOCKED")
-                raise LiveWorkerError("entry blocked because a trade is already open")
-            if intent["event_type"] == "EXIT" and (
-                open_trade is None or open_trade["trade_id"] != intent["trade_id"]
-            ):
-                self._engage_kill_switch(control, "UNMATCHED_EXIT_BLOCKED")
-                raise LiveWorkerError("exit does not match the single open trade")
-            try:
-                result = executor.process(self._event(intent), "SANDBOX_ONLY")
-            except Exception as exc:
+        try:
+            executor.reconcile()
+        except Exception:
+            self._engage_kill_switch(control, "BROKER_RECONCILIATION_REQUIRED")
+            transport = getattr(executor, "transport", None)
+            if isinstance(transport, UpstoxTransport):
+                transport.analytics.close()
+                transport.sandbox.close()
+            raise
+        try:
+            for intent in eligible:
+                from .hilega_sandbox_prearm_exit_guard_v1 import is_prearm_exit
+                if is_prearm_exit(intent, intents, control, self.dispatch.rows()):
+                    self.dispatch.append({
+                        "model": MODEL, "intent_id": intent["intent_id"],
+                        "trade_id": intent["trade_id"], "event_type": "EXIT",
+                        "event_timestamp": intent["event_timestamp"],
+                        "direction": intent["direction"], "session_date": session_date,
+                        "source_sequence": intent["source_sequence"],
+                        "status": "SKIPPED_PRE_ARM_TRADE_EXIT", "terminal": True,
+                        "reason": "Matching shadow entry preceded arming; no Sandbox submission exists",
+                        "sandbox_only": True, "broker_called": False,
+                        "live_order_sent": False, "timestamp": now.isoformat(),
+                    })
+                    skipped += 1
+                    continue
+                accepted = self.dispatch.accepted_orders(session_date)
+                if len(accepted) >= int(control["max_orders"]):
+                    self._engage_kill_switch(control, "SESSION_ORDER_LIMIT_REACHED")
+                    raise LiveWorkerError("session order limit reached")
+                journal_rows = executor.journal.rows()
+                states = order_states(journal_rows)
+                active = [trade_state(journal_rows, tid) for tid in
+                          {s["trade_id"] for s in states.values()}]
+                active = [t for t in active if t["remaining_quantity"] or t["pending_orders"]]
+                if len(active) > 1:
+                    self._engage_kill_switch(control, "MULTIPLE_TRADES_REQUIRE_RECONCILIATION")
+                    raise LiveWorkerError("multiple active trades require reconciliation")
+                open_trade = active[0] if active else None
+                if intent["event_type"] == "ENTRY" and open_trade is not None:
+                    self._engage_kill_switch(control, "OVERLAPPING_ENTRY_BLOCKED")
+                    raise LiveWorkerError("entry blocked because a trade is already open")
+                if intent["event_type"] == "EXIT" and (
+                    open_trade is None or open_trade["trade_id"] != intent["trade_id"]
+                ):
+                    self._engage_kill_switch(control, "UNMATCHED_EXIT_BLOCKED")
+                    raise LiveWorkerError("exit does not match the single open trade")
+                try:
+                    result = executor.process(self._event(intent), "SANDBOX_ONLY")
+                except Exception as exc:
+                    self.dispatch.append(
+                        {
+                            "model": MODEL,
+                            "intent_id": intent["intent_id"],
+                            "trade_id": intent["trade_id"],
+                            "event_type": intent["event_type"],
+                            "session_date": session_date,
+                            "status": "FAILED",
+                            "terminal": False,
+                            "error_type": type(exc).__name__,
+                            "error": str(exc),
+                            "sandbox_only": True,
+                            "live_order_sent": False,
+                            "timestamp": now.isoformat(),
+                        }
+                    )
+                    self._engage_kill_switch(control, f"BROKER_SUBMISSION_FAILED:{type(exc).__name__}")
+                    raise
                 self.dispatch.append(
                     {
                         "model": MODEL,
                         "intent_id": intent["intent_id"],
+                        "event_id": intent["event_id"],
+                        "event_timestamp": intent["event_timestamp"],
                         "trade_id": intent["trade_id"],
                         "event_type": intent["event_type"],
+                        "direction": intent["direction"],
+                        "strategy_id": control.get("strategy_id") or "HILEGA_DIRECTIONAL_SHADOW_V1",
                         "session_date": session_date,
-                        "status": "FAILED",
-                        "terminal": False,
-                        "error_type": type(exc).__name__,
-                        "error": str(exc),
+                        "source_sequence": intent["source_sequence"],
+                        "status": "ACCEPTED",
+                        "terminal": True,
+                        "broker_order_id": result["broker_order_id"],
+                        "instrument_key": result["contract"]["instrument_key"],
+                        "option_type": result["contract"]["option_type"],
+                        "strike": result["contract"].get("strike"),
+                        "expiry": result["contract"].get("expiry"),
+                        "quantity": result["quantity"],
+                        "transaction_type": result["transaction_type"],
+                        "observed_option_price": result.get("observed_option_price"),
+                        "observed_option_price_at": result.get("observed_option_price_at"),
                         "sandbox_only": True,
                         "live_order_sent": False,
                         "timestamp": now.isoformat(),
                     }
                 )
-                self._engage_kill_switch(control, f"BROKER_SUBMISSION_FAILED:{type(exc).__name__}")
-                raise
-            self.dispatch.append(
-                {
-                    "model": MODEL,
-                    "intent_id": intent["intent_id"],
-                    "event_id": intent["event_id"],
-                    "event_timestamp": intent["event_timestamp"],
-                    "trade_id": intent["trade_id"],
-                    "event_type": intent["event_type"],
-                    "direction": intent["direction"],
-                    "strategy_id": control.get("strategy_id") or "HILEGA_DIRECTIONAL_SHADOW_V1",
-                    "session_date": session_date,
-                    "source_sequence": intent["source_sequence"],
-                    "status": "ACCEPTED",
-                    "terminal": True,
-                    "broker_order_id": result["broker_order_id"],
-                    "instrument_key": result["contract"]["instrument_key"],
-                    "option_type": result["contract"]["option_type"],
-                    "strike": result["contract"].get("strike"),
-                    "expiry": result["contract"].get("expiry"),
-                    "quantity": result["quantity"],
-                    "transaction_type": result["transaction_type"],
-                    "observed_option_price": result.get("observed_option_price"),
-                    "observed_option_price_at": result.get("observed_option_price_at"),
-                    "sandbox_only": True,
-                    "live_order_sent": False,
-                    "timestamp": now.isoformat(),
-                }
-            )
-            sent += 1
-        return {
-            **self._summary(control, "PROCESSED", sent, skipped),
-            "bridge": bridge_result,
-        }
+                sent += 1
+            return {
+                **self._summary(control, "PROCESSED", sent, skipped),
+                "bridge": bridge_result,
+            }
+        finally:
+            transport = getattr(executor, "transport", None)
+            if isinstance(transport, UpstoxTransport):
+                transport.analytics.close()
+                transport.sandbox.close()
 
     def _summary(self, control: dict[str, Any], status: str, sent: int, skipped: int) -> dict[str, Any]:
         session_date = str(control.get("session_date") or "")
         accepted = self.dispatch.accepted_orders(session_date) if session_date else []
+        from .hilega_upstox_sandbox_execution_v1 import JsonlJournal
+        history = JsonlJournal(SandboxConfig.from_env(self.env_file).journal_path).rows()
+        states = order_states(history)
+        positions = [trade_state(history, tid) for tid in {s["trade_id"] for s in states.values()}]
+        open_ids = [p["trade_id"] for p in positions if p["remaining_quantity"]]
         return {
             "model": MODEL,
             "status": status,
@@ -357,7 +387,9 @@ class HilegaUpstoxSandboxLiveWorkerV1:
             "orders_sent_this_run": sent,
             "skipped_this_run": skipped,
             "accepted_orders_this_session": len(accepted),
-            "open_trade_id": (self.dispatch.open_trade(session_date) or {}).get("trade_id") if session_date else None,
+            "open_trade_id": open_ids[0] if len(open_ids) == 1 else None,
+            "pending_fill_orders": sum(not s["broker_terminal"] for s in states.values()),
+            "position_basis": "CONFIRMED_BROKER_FILLS",
             "strategy_id": control.get("strategy_id") or effective_strategy(os.getenv(
                 "LIVE_SHADOW_STRATEGY", "HILEGA_DIRECTIONAL_SHADOW_V1"
             )),

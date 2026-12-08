@@ -94,8 +94,10 @@ const reportDirection=(r:HilegaAudit):'BULLISH'|'BEARISH'=>{
   // Visible decision direction follows the exclusive active owner first.
   // Opposite-side ARMED state may remain preserved internally, but it must not
   // replace the displayed active trade with an opposite candidate.
-  if(stateAfter==='BULLISH_ACTIVE'||ownerAfter==='BULLISH')return 'BULLISH'
-  if(stateAfter==='BEARISH_ACTIVE'||ownerAfter==='BEARISH')return 'BEARISH'
+  if(ownerAfter==='BULLISH')return 'BULLISH'
+  if(ownerAfter==='BEARISH')return 'BEARISH'
+  if(stateAfter==='BULLISH_ACTIVE')return 'BULLISH'
+  if(stateAfter==='BEARISH_ACTIVE')return 'BEARISH'
 
   // On exit owner_after is NONE, so use the recorded exit action / prior owner.
   if(action.startsWith('BULLISH_'))return 'BULLISH'
@@ -162,7 +164,8 @@ export function decisionText(r:HilegaAudit):string {
     default:return 'NO_SIGNAL'
   }
 }
-export function displayDecisionText(kind:DisplayKind,direction:'BULLISH'|'BEARISH'='BULLISH'):string {
+export function displayDecisionText(kind:DisplayKind,direction:'BULLISH'|'BEARISH'|null='BULLISH'):string {
+  if(direction===null&&['ENTRY','ACTIVE','EXIT','DETECTED'].includes(kind))return 'REVIEW_REQUIRED'
   switch(kind){
     case 'ENTRY':return `${direction}_ENTRY`
     case 'ACTIVE':return `${direction}_CONTINUATION`
@@ -194,6 +197,7 @@ export function pathText(r:HilegaAudit,carriedRoute?:string):string {
 }
 export type DecisionRow = {
   entryReconstructed:boolean
+  displayDirection:'BULLISH'|'BEARISH'|null
   report:HilegaAudit
   origin:string|null
   originRoute:string|null
@@ -227,11 +231,13 @@ export function shortRuleText(
   r:HilegaAudit,
   kind:DisplayKind,
   lifecycleIssue?:string|null,
+  directionOverride?:'BULLISH'|'BEARISH'|null,
 ):string {
+  if(kind==='REVIEW'&&lifecycleIssue==='RECOVERY_OWNER_UNVERIFIED')return directionOverride ? `RECOVERY · LAST RECORDED ${directionOverride} · OWNER UNVERIFIED` : 'RECOVERY · OWNER UNVERIFIED'
   if(r.strategy?.rule_description)return String(r.strategy.rule_description)
   const path=pathText(r).toUpperCase()
   const at=clock(r.checkpoint)
-  const direction=reportDirection(r)
+  const direction=directionOverride??reportDirection(r)
   const wmaGap=String(r.strategy?.strategy_id??'')==='HILEGA_WMA_GAP_V2_REPLAY'
 
   if(wmaGap){
@@ -317,10 +323,24 @@ export function expandRecordedReversals(reports:HilegaAudit[]):HilegaAudit[] {
          rule_description:`${next} ENTRY · CONFIRMED REVERSAL`}}]
   })
 }
+export function preferredAuditReports(reports:HilegaAudit[]):HilegaAudit[] {
+  const out:HilegaAudit[]=[], positions=new Map<string,number>()
+  const rank=(r:HilegaAudit)=>r.strategy?.audit_status==='PROCESSED'&&r.strategy?.reconstructed!==true?3:r.strategy?.audit_status==='RECOVERED'||r.strategy?.reconstructed===true?1:2
+  for(const r of reports){
+    if(r.strategy?.strategy_id!=='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'){out.push(r);continue}
+    const ms=new Date(r.checkpoint).getTime()
+    const phase=String(r.audit_row_id??'').match(/:reversal-(exit|entry)$/)?.[0]??''
+    const key=[Number.isFinite(ms)?ms:r.checkpoint,r.strategy?.strategy_version??'',phase].join('|')
+    const existing=positions.get(key)
+    if(existing===undefined){positions.set(key,out.length);out.push(r)}
+    else if(rank(r)>rank(out[existing]))out[existing]=r
+  }
+  return out
+}
 export function deriveDecisionRows(reports:HilegaAudit[]):DecisionRow[] {
   let entryReconstructed=false
   let active=false,activeDirection:'BULLISH'|'BEARISH'|null=null,origin:string|null=null,originRoute:string|null=null,entryNifty:number|null=null,sessionDate:string|null=null
-  return expandRecordedReversals([...reports].sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint))).map(report=>{
+  return expandRecordedReversals(preferredAuditReports(reports).sort((a,b)=>a.checkpoint.localeCompare(b.checkpoint))).map(report=>{
     const date=report.checkpoint.slice(0,10)
     const timelineKey=date+'|'+String(report.strategy?.strategy_version??'legacy')
     if(sessionDate!==timelineKey){active=false;activeDirection=null;origin=null;originRoute=null;entryNifty=null;entryReconstructed=false;sessionDate=timelineKey}
@@ -329,7 +349,11 @@ export function deriveDecisionRows(reports:HilegaAudit[]):DecisionRow[] {
     let displayKind:DisplayKind=rawKind
     let lifecycleIssue:string|null=null
 
-    if(rawKind==='ENTRY'){
+    const nativeRecovery=report.strategy?.strategy_id==='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT' && (report.strategy?.reconstructed===true||report.strategy?.audit_status==='RECOVERED')
+    if(nativeRecovery){
+      displayKind='REVIEW'
+      lifecycleIssue='RECOVERY_OWNER_UNVERIFIED'
+    }else if(rawKind==='ENTRY'){
       if(active){
         displayKind='REVIEW'
         lifecycleIssue='ENTRY_WHILE_DIRECTIONAL_ACTIVE'
@@ -358,7 +382,12 @@ export function deriveDecisionRows(reports:HilegaAudit[]):DecisionRow[] {
       }
     }else if(active){
       const rowDirection=reportDirection(report)
-      if(rawKind==='DETECTED' && activeDirection!==null && rowDirection!==activeDirection){
+      const owner=String(report.strategy?.owner_after??'').toUpperCase()
+      if(report.strategy?.strategy_id==='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT' && owner==='NONE'){
+        displayKind='REVIEW';lifecycleIssue='OWNER_CLEARED_WITHOUT_RECORDED_EXIT'
+      }else if(report.strategy?.strategy_id==='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT' && ['BULLISH','BEARISH'].includes(owner) && owner!==activeDirection){
+        displayKind='REVIEW';lifecycleIssue='OWNER_CHANGED_WITHOUT_RECORDED_REVERSAL'
+      }else if(rawKind==='DETECTED' && activeDirection!==null && rowDirection!==activeDirection){
         // Opposite-side ARMED/candidate information is allowed to coexist with
         // the active trade owner. Preserve it as DETECTED instead of flattening
         // it into the active owner's continuation row.
@@ -384,7 +413,8 @@ export function deriveDecisionRows(reports:HilegaAudit[]):DecisionRow[] {
     }
 
     const niftyPoints=(displayKind==='ENTRY'||displayKind==='ACTIVE'||displayKind==='EXIT')?niftyPointsFromEntry(currentNifty(report),entryNifty,activeDirection??reportDirection(report)):null
-    const result:DecisionRow={report,origin,originRoute,entryNifty,niftyPoints,rawKind,displayKind,lifecycleIssue,entryReconstructed}
+    const displayDirection = nativeRecovery ? activeDirection : ['ACTIVE','EXIT','REVIEW'].includes(displayKind)&&activeDirection!==null ? activeDirection : reportDirection(report)
+    const result:DecisionRow={report,origin,originRoute,entryNifty,niftyPoints,rawKind,displayKind,lifecycleIssue,entryReconstructed,displayDirection}
     if(displayKind==='EXIT'){
       active=false
       activeDirection=null
@@ -690,8 +720,8 @@ function directionalAuditChecks(r:HilegaAudit,reports:HilegaAudit[]):Directional
   return out
 }
 
-function Detail({r,reports,allowedUntil,origin,originRoute,displayKind,lifecycleIssue}:{r:HilegaAudit;reports:HilegaAudit[];allowedUntil?:string;origin?:string|null;originRoute?:string|null;displayKind:DisplayKind;lifecycleIssue?:string|null}){
-  const cand=r.bar??{},ind=r.indicators??{},direction=reportDirection(r),side=direction==='BEARISH'?'PE':'CE'
+function Detail({r,reports,allowedUntil,origin,originRoute,displayKind,lifecycleIssue,displayDirection}:{r:HilegaAudit;reports:HilegaAudit[];allowedUntil?:string;origin?:string|null;originRoute?:string|null;displayKind:DisplayKind;lifecycleIssue?:string|null;displayDirection:'BULLISH'|'BEARISH'|null}){
+  const cand=r.bar??{},ind=r.indicators??{},direction=displayDirection,side=direction===null?'UNVERIFIED':direction==='BEARISH'?'PE':'CE'
   const entry=checkpointTransitions(r).find(isEntry),exit=checkpointTransitions(r).find(isExit)
   const checks=r.conditions?.latest_strategy_audit===true || r.conditions?.authoritative_strategy_steps===true || String(r.strategy?.strategy_id??'')==='HILEGA_WMA_GAP_V2_REPLAY'
     ? [] : directionalAuditChecks(r,reports)
@@ -704,7 +734,7 @@ function Detail({r,reports,allowedUntil,origin,originRoute,displayKind,lifecycle
     <div className="hd-cards">
       <article><b>Nifty candle</b><span>{clock(r.checkpoint)} IST</span><span>O {val(cand.open)} · H {val(cand.high)} · L {val(cand.low)} · C {val(cand.close)}</span><span>Volume {val(cand.volume)}</span></article>
       <article><b>Indicators</b><span>RSI9 {money(ind.rsi9)} (prev {money(ind.previous_rsi9)})</span><span>EMA3(RSI) {money(ind.ema3_rsi)} (prev {money(ind.previous_ema3_rsi)})</span><span>WMA21(RSI) {money(ind.wma21_rsi)} (prev {money(ind.previous_wma21_rsi)})</span>{r.conditions?.wma21_slope_change!==undefined&&<><span>WMA21 change {money(r.conditions.wma21_slope_change)} · {val(r.conditions.wma21_slope_direction)}</span><span>Compared candle timestamps: {shortDateTime(r.conditions.wma21_previous_candle)} → {shortDateTime(r.conditions.wma21_current_candle)} ({val(r.conditions.wma21_slope_interval_minutes)} min)</span><span>WMA slope rule: {r.conditions.wma21_slope_required===true?`${val(r.conditions.wma21_slope_gate_status)} · V2 enforced`:'INFORMATIONAL ONLY · V1 does not gate entries'}</span>{r.conditions.wma21_slope_required===true&&<><span>No minimum slope threshold</span><span>Directional gate: {score(direction==='BULLISH'?r.conditions.bullish_wma21_slope_pass:r.conditions.bearish_wma21_slope_pass)}</span><span>Rejection: {val(direction==='BULLISH'?r.conditions.bullish_wma21_slope_rejection:r.conditions.bearish_wma21_slope_rejection)}</span></>}</>}</article>
-      <article><b>Strategy state</b><span>Direction: {direction}</span><span>{val(r.strategy?.state_before)} → {val(r.strategy?.state_after)}</span><span>Decision: {displayDecisionText(displayKind,direction)}</span><span>Original entry route: {originRoute??pathText(r)}</span><span>Entry signal candle: {origin?clock(origin):displayKind==='ENTRY'?clock(r.checkpoint):'Not available in current timeline'}</span></article>
+      <article><b>Strategy state</b><span>{displayKind==='REVIEW'?'Last recorded direction: ':'Direction: '}{direction??'UNVERIFIED'}</span><span>{val(r.strategy?.state_before)} → {val(r.strategy?.state_after)}</span><span>Decision: {displayDecisionText(displayKind,direction)}</span><span>Original entry route: {originRoute??pathText(r)}</span><span>Entry signal candle: {origin?clock(origin):displayKind==='ENTRY'?clock(r.checkpoint):'Not available in current timeline'}</span></article>
       <article><b>Entry / exit</b><span>Entry: {entry?`${eventAt(entry,r)} · Nifty ${money(entry.price)}`:'Not detected'}</span><span>Exit: {exit?`${eventAt(exit,r)} · Nifty ${money(exit.price)}`:'Not detected'}</span><span>Reason: {val(exit?.exit_reason??exit?.event_type)}</span></article>
     </div>
     {displayKind==='ENTRY'&&<div className="hd-entry-reason"><b>{displayDecisionText('ENTRY',direction)} confirmed by {pathText(r)}</b><p>Recorded directional event is authoritative. Checks below are read-only validation and do not create signals.</p></div>}
@@ -797,10 +827,10 @@ export default function HilegaDecisionTable({reports,mode,fetchDetail,visibleUnt
         }
         const peers=lifecycleGroup(origin,r.checkpoint).map(x=>phaseDetail(x.report))
         const report=mergeLifecycleEvidence(phaseDetail(r),peers)
-        const badge=k==='NONE'?'NO SIGNAL':k==='REVIEW'?'REVIEW REQUIRED':k==='REJECTED'?'REJECTED':displayDecisionText(k,reportDirection(r))
+        const badge=k==='NONE'?'NO SIGNAL':k==='REVIEW'?'REVIEW REQUIRED':k==='REJECTED'?'REJECTED':displayDecisionText(k,row.displayDirection)
         const timing=candleTiming(r)
-        return <Fragment key={auditKey(r)}><tr className={`hd-row hd-${k.toLowerCase()}`}><td><span style={{display:'block'}}>{timing.window}</span>{timing.processed&&<small style={{display:'block'}}>{timing.label==='recovered'?`recovered ${timing.processed}`:timing.processed}</small>}</td><td><strong>{shortRuleText(r,k,lifecycleIssue)}</strong>{row.entryReconstructed&&['ENTRY','ACTIVE','EXIT'].includes(k)&&<small style={{display:'block'}}>Underlying reference reconstructed · not a live option entry</small>}{lifecycleIssue&&<small className="hd-lifecycle-issue">{lifecycleIssue}</small>}</td><td><span className={color(niftyPoints)} style={{display:'block'}}>{niftyPoints===null?'—':`${niftyPoints>0?'+':''}${money(niftyPoints)} pts`}</span><small style={{display:'block'}}>O {money(r.bar?.open)} → C {money(r.bar?.close)}</small></td><td>{pathText(r,originRoute??undefined)}</td><td><span className={`hd-badge hd-${k.toLowerCase()}`}>{badge}</span></td><td><button aria-expanded={opened} aria-label={`Audit ${r.checkpoint}`} onClick={()=>void toggle(row)}>{opened?'Hide audit':'View audit ▾'}</button></td></tr>
-        {opened&&<tr className="hd-expanded"><td colSpan={6}>{loading&&!details[r.checkpoint]&&<p>Loading linked directional option lifecycle…</p>}<Detail r={report} reports={ordered} origin={origin} originRoute={originRoute} displayKind={k} lifecycleIssue={lifecycleIssue} allowedUntil={r.strategy?.decision_timestamp??candleBoundary(r.checkpoint)}/></td></tr>}
+        return <Fragment key={auditKey(r)}><tr className={`hd-row hd-${k.toLowerCase()}`}><td><span style={{display:'block'}}>{timing.window}</span>{timing.processed&&<small style={{display:'block'}}>{timing.label==='recovered'?`recovered ${timing.processed}`:timing.processed}</small>}</td><td><strong>{shortRuleText(r,k,lifecycleIssue,row.displayDirection)}</strong>{row.entryReconstructed&&['ENTRY','ACTIVE','EXIT'].includes(k)&&<small style={{display:'block'}}>Underlying reference reconstructed · not a live option entry</small>}{lifecycleIssue&&<small className="hd-lifecycle-issue">{lifecycleIssue}</small>}</td><td><span className={color(niftyPoints)} style={{display:'block'}}>{niftyPoints===null?'—':`${niftyPoints>0?'+':''}${money(niftyPoints)} pts`}</span><small style={{display:'block'}}>O {money(r.bar?.open)} → C {money(r.bar?.close)}</small></td><td>{pathText(r,originRoute??undefined)}</td><td><span className={`hd-badge hd-${k.toLowerCase()}`}>{badge}</span></td><td><button aria-expanded={opened} aria-label={`Audit ${r.checkpoint}`} onClick={()=>void toggle(row)}>{opened?'Hide audit':'View audit ▾'}</button></td></tr>
+        {opened&&<tr className="hd-expanded"><td colSpan={6}>{loading&&!details[r.checkpoint]&&<p>Loading linked directional option lifecycle…</p>}<Detail r={report} displayDirection={row.displayDirection} reports={ordered} origin={origin} originRoute={originRoute} displayKind={k} lifecycleIssue={lifecycleIssue} allowedUntil={r.strategy?.decision_timestamp??candleBoundary(r.checkpoint)}/></td></tr>}
         </Fragment>
       })}
       {!filtered.length&&<tr><td colSpan={6}>{emptyMessage??'No recorded checkpoints for this selection.'}</td></tr>}

@@ -36,7 +36,7 @@ def normalize_prefix(raw, day, now):
 class Store:
     def __init__(self, repo):
         self.repo=Path(repo)
-        self.path=self.repo/OWN_ROOT/'live.sqlite3'
+        self.path=self.repo/OWN_ROOT/('live-'+VERSION+'.sqlite3')
         self.path.parent.mkdir(parents=True,exist_ok=True)
         with closing(self.connect()) as db:
             db.execute('CREATE TABLE IF NOT EXISTS sessions(day TEXT PRIMARY KEY, identity TEXT NOT NULL, state TEXT NOT NULL, minutes TEXT NOT NULL, observed TEXT NOT NULL)')

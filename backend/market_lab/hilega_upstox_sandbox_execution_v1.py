@@ -12,6 +12,9 @@ from typing import Any
 import httpx
 from dotenv import dotenv_values
 from filelock import FileLock
+from .hilega_single_order_fills_v1 import (
+    order_states, trade_state, unresolved_requests, verified_snapshot,
+)
 
 
 MODEL = "HILEGA_UPSTOX_SANDBOX_EXECUTION_V1"
@@ -113,10 +116,11 @@ class JsonlJournal:
         return [row for row in self.rows() if row.get("event_id") == event_id]
 
     def open_trade(self, trade_id: str) -> dict[str, Any] | None:
-        rows = [row for row in self.rows() if row.get("trade_id") == trade_id and row.get("terminal")]
-        entries = [row for row in rows if row.get("event_type") == "ENTRY" and row.get("status") == "ACCEPTED"]
-        exits = [row for row in rows if row.get("event_type") == "EXIT" and row.get("status") == "ACCEPTED"]
-        return entries[-1] if entries and len(entries) > len(exits) else None
+        state = trade_state(self.rows(), trade_id)
+        if not state["remaining_quantity"]:
+            return None
+        return {**state["entry"], "quantity": state["remaining_quantity"]}
+
 
 
 class UpstoxTransport:
@@ -176,6 +180,11 @@ class UpstoxTransport:
         )
         return float(next(iter(payload["data"].values()))["last_price"])
 
+    def order_details(self, *, order_id: str) -> dict[str, Any]:
+        return self._body(self.sandbox.get(
+            "/v2/order/details", params={"order_id": order_id}
+        ))["data"]
+
     def place_market(self, *, instrument_key: str, quantity: int, transaction_type: str, tag: str) -> str:
         body = self._body(
             self.sandbox.post(
@@ -215,9 +224,37 @@ class HilegaSandboxExecutor:
 
     def process(self, event: HilegaExecutionEvent, confirmation: str) -> dict[str, Any]:
         self.config.assert_ready(confirmation)
+        HilegaExecutionEvent.from_dict(asdict(event))
+        self.config.journal_path.parent.mkdir(parents=True, exist_ok=True)
         execution_lock = FileLock(str(self.config.journal_path) + ".executor.lock")
         with execution_lock:
             return self._process_locked(event)
+
+    def reconcile(self) -> dict[str, Any]:
+        """GET broker details and append verified snapshots; never submit orders."""
+        self.config.journal_path.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(self.config.journal_path) + ".executor.lock"):
+            self._reconcile_locked()
+            rows = self.journal.rows()
+            ids = sorted({s["trade_id"] for s in order_states(rows).values()})
+            return {"sandbox_only": True, "live_execution_enabled": False,
+                    "trades": [trade_state(rows, tid) for tid in ids],
+                    "unresolved_requests": len(unresolved_requests(rows))}
+
+    def _reconcile_locked(self) -> None:
+        for order in order_states(self.journal.rows()).values():
+            if order.get("broker_terminal"):
+                continue
+            try:
+                data = self.transport.order_details(order_id=order["broker_order_id"])
+                snapshot = verified_snapshot(order, data)
+            except Exception as exc:
+                # Never downgrade a known fill or infer no fill on API errors.
+                raise SandboxExecutionError(
+                    "BROKER_RECONCILIATION_REQUIRED:" + type(exc).__name__
+                ) from exc
+            snapshot["checked_at"] = datetime.now().astimezone().isoformat()
+            self.journal.append(snapshot)
 
     def _process_locked(self, event: HilegaExecutionEvent) -> dict[str, Any]:
         prior = self.journal.event_result(event.event_id)
@@ -228,21 +265,35 @@ class HilegaSandboxExecutor:
                 "event has a non-terminal broker request; reconcile it before any retry"
             )
 
+        self._reconcile_locked()
+        rows = self.journal.rows()
+        if unresolved_requests(rows):
+            raise SandboxExecutionError("UNRESOLVED_SUBMISSION_RECONCILE_BEFORE_ORDER")
+        state = trade_state(rows, event.trade_id)
         session_date = datetime.fromisoformat(event.event_timestamp).date()
         session_rows = [row for row in self.journal.rows() if row.get("session_date") == session_date.isoformat()]
-        if sum(row.get("status") == "ACCEPTED" for row in session_rows) >= self.config.max_orders_per_session:
+        if len({row["event_id"] for row in session_rows if row.get("status") == "ACCEPTED" and row.get("terminal")}) >= self.config.max_orders_per_session:
             raise SandboxExecutionError("session order limit reached")
 
         open_entry = self.journal.open_trade(event.trade_id)
         if event.event_type == "ENTRY":
-            if open_entry:
-                raise SandboxExecutionError("trade already has an accepted entry")
+            states = order_states(rows)
+            if state["orders"]:
+                raise SandboxExecutionError("TRADE_ID_ALREADY_USED")
+            for trade_id in {s["trade_id"] for s in states.values()}:
+                other = trade_state(rows, trade_id)
+                if other["remaining_quantity"] or other["pending_orders"]:
+                    raise SandboxExecutionError("OPEN_OR_PENDING_TRADE_BLOCKS_ENTRY")
             contract = self.transport.resolve_atm(event.direction, session_date)
             quantity = contract["lot_size"] * self.config.lots
             side = "BUY"
         else:
+            if state["pending_orders"]:
+                raise SandboxExecutionError("PENDING_ORDER_BLOCKS_EXIT_RECONCILE_FIRST")
             if not open_entry:
-                raise SandboxExecutionError("exit rejected: no accepted open entry for trade_id")
+                raise SandboxExecutionError("NO_CONFIRMED_FILLED_POSITION")
+            if event.direction != open_entry["direction"]:
+                raise SandboxExecutionError("EXIT_DIRECTION_MISMATCH")
             contract = open_entry["contract"]
             quantity = int(open_entry["quantity"])
             side = "SELL"
@@ -294,17 +345,31 @@ class HilegaSandboxExecutor:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Explicit Hilega -> Upstox Sandbox event adapter")
-    parser.add_argument("--event-json", type=Path, required=True)
+    actions = parser.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--event-json", type=Path)
+    actions.add_argument("--reconcile", action="store_true")
+    parser.add_argument("--journal", type=Path)
     parser.add_argument("--confirm", default="")
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     args = parser.parse_args()
 
     config = SandboxConfig.from_env(args.env_file)
-    event = HilegaExecutionEvent.from_dict(json.loads(args.event_json.read_text()))
+    if args.journal:
+        from dataclasses import replace
+        config = replace(config, journal_path=args.journal)
     transport = UpstoxTransport(config.analytics_token, config.sandbox_token)
-    result = HilegaSandboxExecutor(config, transport, JsonlJournal(config.journal_path)).process(
-        event, args.confirm
-    )
+    try:
+        executor = HilegaSandboxExecutor(config, transport, JsonlJournal(config.journal_path))
+        if args.reconcile:
+            if args.confirm != "SANDBOX_ONLY" or not config.sandbox_token:
+                raise SandboxExecutionError("sandbox token and --confirm SANDBOX_ONLY required")
+            result = executor.reconcile()
+        else:
+            event = HilegaExecutionEvent.from_dict(json.loads(args.event_json.read_text()))
+            result = executor.process(event, args.confirm)
+    finally:
+        transport.analytics.close()
+        transport.sandbox.close()
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

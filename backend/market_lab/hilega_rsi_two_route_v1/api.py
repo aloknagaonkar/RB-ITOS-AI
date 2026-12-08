@@ -27,16 +27,70 @@ RULES=dict(strategy_id=STRATEGY_ID,strategy_version=VERSION,timeframe='COMPLETED
                         'PE':'red AND close < EMA30 Low AND at least 2 of RSI5/9/14/21/28 < 45 AND WMA21(RSI9) < 50'},
         'WMA_bypass':{'CE':'green AND close > EMA30 High AND all 5 RSI > 55; WMA must be available',
                       'PE':'red AND close < EMA30 Low AND all 5 RSI < 45; WMA must be available'}},
-    exits={'midpoint':{'CE':'close < original signal (High+Low)/2 AND RSI5 < 50 AND RSI9 < 50',
+    exits={'rsi_momentum':{'CE':'RSI5 <50 AND RSI9 <50','PE':'RSI5 >50 AND RSI9 >50'},'midpoint':{'CE':'close < original signal (High+Low)/2 AND RSI5 < 50 AND RSI9 < 50',
                        'PE':'close > original signal (High+Low)/2 AND RSI5 > 50 AND RSI9 > 50'},
            'all_three':{'CE':'RSI5 < 50 AND RSI9 < 50 AND WMA21(RSI9) < 50 AND close < EMA30 Low',
                         'PE':'RSI5 > 50 AND RSI9 > 50 AND WMA21(RSI9) > 50 AND close > EMA30 High'},
            'opposite':'fully qualified opposite entry closes existing owner and opens opposite',
            'session':'15:30 exact 15:29 close modeled mark'},
-    priority=['SESSION_END','QUALIFIED_OPPOSITE_ENTRY','CONFIRMED_MIDPOINT','ALL_THREE'],
-    candle_strength_filter=False,followup_filter=False,first_last_15min_filter=False,
+    priority=['SESSION_END','QUALIFIED_OPPOSITE_ENTRY','CONFIRMED_MIDPOINT','ALL_THREE','RSI5_RSI9_MOMENTUM'],
+    candle_strength_filter=True,
+    ema_zone_filter='New entries outside both inclusive EMA10 High/EMA30 Low and EMA10 Low/EMA30 High intervals',
+    entry_strength='Body >=50%; each wick <=body; CE upper / PE lower wick <=20% range',followup_filter=False,first_last_15min_filter=False,
     fill_model='NEXT_1M_OPEN_MODELED; SESSION_END_EXACT_1529_CLOSE',
     costs_included=False,option_premiums_tested=False)
+
+RULES['routes']['Old Hilega in-zone']={'scope':'Both original setup and confirmed entry closes inside an EMA zone','policy':'Frozen BULLISH_GAP2_FULL_WMA2 version3.0.2 with original follow-up and exit rules'}
+RULES.update(current_exits_scope='CURRENT_RSI_1_1',old_route_followup_required=True,current_route_clearance_followup_required=False,display_name='Combined Hilega — Route-owned exits',execution_mode='EXISTING_CONFIGURED_HILEGA_PIPELINE',
+    ema_zone_filter='Outside both zones: current RSI routes. Inside either: old Hilega 3.0.2 setup/follow-up.',
+    entry_strength='Moderate body/wick checks on current routes; original checks on old route',
+    exit_ownership='Fixed by entry route, never changed by zone movement',
+    old_route_exits={'CE':'RSI9 AND EMA3(RSI9) below WMA21(RSI9)',
+        'PE':'RSI9 AND EMA3(RSI9) above WMA21 AND WMA21>40; original fully confirmed old bullish exception',
+        'session':'15:30'},mandatory_zone_clearance_followup=False)
+
+RULES.update(strategy_version=VERSION,display_name='Normal BODY60 + zone follow-up + old Hilega directional confirmation',
+    entry_strength='Normal signal body>=60%, each wick<=body, adverse wick<=20%; native old route has no added strength filter',
+    followup_filter=True,current_route_clearance_followup_required=True,mandatory_zone_clearance_followup=True,
+    old_price_confirmation_required=False,bypass_enabled=False,
+    old_route_followup='Directional colour/RSI required; signal-close/midpoint comparison waived; other native rules retained')
+RULES['routes'].pop('WMA_bypass',None)
+RULES['routes']['Old Hilega in-zone']['policy']='Native old directional confirmation derived from3.0.2; signal-close/midpoint comparison waived; original exits retained'
+RULES['ema_zone_filter']='Normal Route outside both zones; native old route inside either; new entries only'
+
+
+@router.get('/previous-session')
+def previous_session(session_date:str):
+    try:
+        from .previous_v1.native_replay import build_session
+        from .data import load
+        from .calendar import required_sessions,session_day
+        from ..hilega_v2_replay_presentation_v1 import project_session
+        day=checked_day(session_date)
+        if not session_day(day):raise ValueError('NON_TRADING_SESSION')
+        rows=load(repo(),day)
+        warm=[(str(d),load(repo(),d)) for d in required_sessions(day)]
+        return project_session(build_session(str(day),rows,warm,{'input_basis':'LOCAL CANDLE CACHE','warmup_sessions':20,'replay_kind':'PREVIOUS_STRATEGY'}))
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None
+
+@router.get('/current-session')
+def current_session(session_date:str):
+    """Run the installed current policy on local historical candles, without orders."""
+    try:
+        from .native_replay import build_session
+        from .data import load
+        from .calendar import required_sessions,session_day
+        from ..hilega_v2_replay_presentation_v1 import project_session
+        day=checked_day(session_date)
+        if not session_day(day):raise ValueError('NON_TRADING_SESSION')
+        rows=load(repo(),day)
+        warm=[(str(d),load(repo(),d)) for d in required_sessions(day)]
+        result=project_session(build_session(str(day),rows,warm,{'input_basis':'LOCAL CANDLE CACHE','warmup_sessions':20,'replay_kind':'CURRENT_STRATEGY_REPLAY'}))
+        result['replay_kind']='CURRENT_STRATEGY_REPLAY'
+        result['recorded_live']=False
+        result['warning']='Backtest of the current combined strategy on the selected date. NIFTY reference points; fees and slippage excluded. No live records changed or orders submitted.'
+        return result
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None
 
 @router.get('/rules')
 def rules():return RULES
@@ -67,3 +121,33 @@ def export_csv(session_date:str):
 
 @router.get('/workspace',response_class=HTMLResponse)
 def workspace():return (Path(__file__).with_name('workspace.html')).read_text()
+
+@router.get('/previous-combined-session')
+def previous_combined_session(session_date:str):
+    try:
+        from .previous_v13.native_replay import build_session
+        from .data import load
+        from .calendar import required_sessions,session_day
+        from ..hilega_v2_replay_presentation_v1 import project_session
+        day=checked_day(session_date)
+        if not session_day(day):raise ValueError('NON_TRADING_SESSION')
+        result=project_session(build_session(str(day),load(repo(),day),[(str(d),load(repo(),d)) for d in required_sessions(day)],{'input_basis':'LOCAL CANDLE CACHE','warmup_sessions':20,'replay_kind':'FROZEN_COMBINED_1_3'}))
+        result.update(recorded_live=False,replay_kind='FROZEN_COMBINED_1_3')
+        return result
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None
+
+@router.get('/configuration-session')
+def configuration_session(session_date:str,configuration:str):
+    try:
+        from .engine import engine_for
+        from .native_replay import build_session
+        from .data import load
+        from .calendar import required_sessions,session_day
+        from ..hilega_v2_replay_presentation_v1 import project_session
+        engine_for(configuration)
+        day=checked_day(session_date)
+        if not session_day(day):raise ValueError('NON_TRADING_SESSION')
+        result=project_session(build_session(str(day),load(repo(),day),[(str(d),load(repo(),d)) for d in required_sessions(day)],{'input_basis':'LOCAL CANDLE CACHE','warmup_sessions':20,'replay_kind':'CONFIGURATION_REPLAY','configuration':configuration},configuration=configuration))
+        result.update(recorded_live=False,replay_kind='CONFIGURATION_REPLAY',configuration=configuration)
+        return result
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None

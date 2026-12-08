@@ -28,24 +28,12 @@ def aware(value):
 def key(parts):return hashlib.sha256(encode(parts).encode()).hexdigest()
 
 def verified_records(path):
-    """One locked, hash-verified snapshot of the existing append-only audit."""
-    path=Path(path)
-    with path.open('r',encoding='utf-8') as f:
-        fcntl.flock(f,fcntl.LOCK_SH)
-        try:
-            text=f.read(64*1024*1024+1)
-            if len(text)>64*1024*1024:raise Blocked('SOURCE_JOURNAL_TOO_LARGE')
-            if text and not text.endswith('\n'):raise Blocked('SOURCE_JOURNAL_INCOMPLETE')
-            records=[json.loads(line) for line in text.splitlines() if line.strip()]
-        finally:fcntl.flock(f,fcntl.LOCK_UN)
-    previous=None
-    for sequence,row in enumerate(records,1):
-        if not isinstance(row,dict) or row.get('sequence')!=sequence or row.get('previous_hash')!=previous:raise Blocked('SOURCE_CHAIN_INVALID')
-        core={k:v for k,v in row.items() if k!='record_hash'}
-        hashed=hashlib.sha256(json.dumps(core,sort_keys=True,separators=(',',':'),ensure_ascii=False,default=str).encode()).hexdigest()
-        if row.get('record_hash')!=hashed:raise Blocked('SOURCE_CHAIN_INVALID')
-        previous=hashed
-    return records
+    """One bounded snapshot; full-chain verification outside writer lock."""
+    from .hilega_verified_audit_snapshot_v1 import verified_snapshot, JournalError
+    try:
+        return verified_snapshot(path)
+    except JournalError as exc:
+        raise Blocked(str(exc)) from None
 
 def accepted(record):
     if not isinstance(record,dict):raise Blocked('SOURCE_RECORD_INVALID')
