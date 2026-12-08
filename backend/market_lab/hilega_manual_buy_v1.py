@@ -1,4 +1,4 @@
-"""Explicitly confirmed single-lot Upstox BUY pilot."""
+"""Explicitly confirmed Upstox BUY pilot."""
 import json
 import os
 import sqlite3
@@ -82,7 +82,8 @@ def eligible(quote, signal_at, offset):
     return row
 
 
-def review(preview, signal_at, offset):
+def review(preview, signal_at, offset, lots=1):
+    require(type(lots) is int and 1 <= lots <= 2, "MANUAL_BUY_LOTS_OUT_OF_RANGE")
     token, pin, cap, fee = settings()
     session = market_window()
     row = eligible(preview, signal_at, offset)
@@ -101,13 +102,13 @@ def review(preview, signal_at, offset):
         require(value == value.to_integral_value(), "INVALID_CONTRACT_QUANTITY")
         contract[key] = int(value)
     order_id = uuid4().hex
-    order = draft(contract, request_id=order_id, side="BUY", lots=1,
+    order = draft(contract, request_id=order_id, side="BUY", lots=lots,
                   as_of=now().isoformat(), order_type="LIMIT", limit_price=row["ask"],
                   normalized_tick_rupees=normalized_tick(contract, profile=PROFILE))["body"]
     debit = Decimal(str(order["price"])) * order["quantity"] + fee
     require(debit <= cap, "MANUAL_DEBIT_CAP_EXCEEDED")
     eligible(preview, signal_at, offset)
-    ticket = dict(id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"],
+    ticket = dict(id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"], lots=lots,
                   side=preview["side"], expiry=expiry.isoformat(), reviewed_at=now().isoformat(),
                   estimated_debit=str(debit), fee_buffer=str(fee), order=order)
     with ledger() as db:

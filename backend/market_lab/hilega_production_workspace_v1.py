@@ -162,6 +162,7 @@ class ManualBuyReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     signal_at: str = Field(max_length=64)
     offset: int = Field(ge=-5, le=5, strict=True)
+    lots: int = Field(default=1, ge=1, le=2, strict=True)
 
 
 class ManualBuyConfirmation(BaseModel):
@@ -197,7 +198,7 @@ def manual_buy_call(operation):
 def manual_buy_review(command: ManualBuyReview, actor=Depends(authorize)):
     from .hilega_manual_buy_v1 import review
     require_manual_workspace()
-    return manual_buy_call(lambda: review(manual_trade_preview(actor), command.signal_at, command.offset))
+    return manual_buy_call(lambda: review(manual_trade_preview(actor), command.signal_at, command.offset, command.lots))
 
 
 @router.post("/manual-buy/confirm")

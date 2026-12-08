@@ -50,6 +50,7 @@ type BuyTicket = {
  strike:number
  side:string
  expiry:string
+ lots:number
  reviewed_at:string
  estimated_debit:string
  order:{quantity:number;price:number}
@@ -60,6 +61,7 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
  const [failed,setFailed]=useState(false)
  const [ticket,setTicket]=useState<BuyTicket|null>(null)
  const [buyPending,setBuyPending]=useState(false)
+ const [lots,setLots]=useState(1)
  const [buyMessage,setBuyMessage]=useState('')
  async function manualBuy(step:'review'|'confirm', body:object){
   setBuyPending(true)
@@ -119,10 +121,16 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
   </p>
   {failed?<p>Live preview feed unavailable.</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
   <p>{preview?.manual_buy_enabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.'}</p>
+  {preview?.manual_buy_enabled&&<label>Lots{' '}
+   <select value={lots} disabled={buyPending||!!ticket} onChange={event=>setLots(Number(event.target.value))}>
+    <option value={1}>1</option>
+    <option value={2}>2</option>
+   </select>
+  </label>}
   {buyMessage&&<p role="status">{buyMessage}</p>}
   {ticket&&<section className="up-panel" aria-label="Review live buy order">
    <h3>Confirm live buy</h3>
-   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · Estimated debit with fee buffer ₹{ticket.estimated_debit}</p>
+   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · {ticket.lots} {ticket.lots===1?'lot':'lots'} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · Estimated debit with fee buffer ₹{ticket.estimated_debit}</p>
    <button disabled={buyPending||age(ticket.reviewed_at)>45000||failed||!action?.startsWith('BUY ')}
     onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:'CONFIRM_BUY'})}>Confirm Buy</button>
    <button disabled={buyPending} onClick={()=>setTicket(null)}>Cancel review</button>
@@ -140,7 +148,7 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
     <td>{live?`${(age(row.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
     {preview.manual_buy_enabled&&<td><button
      disabled={buyPending||!!ticket||!live||!row.ask||!action?.startsWith('BUY ')}
-     onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset})}>Review Buy</button></td>}
+     onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset,lots})}>Review Buy</button></td>}
    </tr>
   })}</tbody></table></div>}
  </section>

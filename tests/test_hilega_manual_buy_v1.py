@@ -66,7 +66,8 @@ def test_manual_buy_disabled_by_default(monkeypatch):
         buy.settings()
 
 
-def test_review_binds_exact_contract_and_does_not_submit(pilot, monkeypatch):
+@pytest.mark.parametrize("lots", [None, 2])
+def test_review_binds_exact_contract_and_does_not_submit(pilot, monkeypatch, lots):
     send, preview = pilot
     contract = dict(instrument_key="NSE_FO|123", instrument_type="PE",
                     expiry="2026-12-08", strike_price=25950, underlying_key="NSE_INDEX|Nifty 50",
@@ -77,9 +78,19 @@ def test_review_binds_exact_contract_and_does_not_submit(pilot, monkeypatch):
     monkeypatch.setattr(buy, "UpstoxLiveShadowSourcesV1", lambda *a, **kw: source)
     preview["expiry"] = contract["expiry"]
     preview["rows"][0]["strike"] = 25950
-    ticket = buy.review(preview, preview["signal_at"], 0)
+    monkeypatch.setattr(buy, "settings", lambda: ("test-token", {"scope": "test"}, Decimal(15000), Decimal(20)))
+    args = () if lots is None else (lots,)
+    ticket = buy.review(preview, preview["signal_at"], 0, *args)
     assert (ticket["strike"], ticket["side"], ticket["order"]["instrument_token"]) == (25950, "PE", "NSE_FO|123")
-    assert ticket["order"]["quantity"] == 65
+    assert ticket["lots"] == (lots or 1)
+    assert ticket["order"]["quantity"] == 65 * (lots or 1)
+    assert Decimal(ticket["estimated_debit"]) == 6500 * (lots or 1) + 20
     assert ticket["order"]["order_type"] == "LIMIT"
     assert ticket["order"]["price"] == 100
     send.assert_not_called()
+
+
+@pytest.mark.parametrize("lots", [0, 3, True])
+def test_review_rejects_invalid_lot_count(lots):
+    with pytest.raises(buy.ManualBuyBlocked, match="MANUAL_BUY_LOTS_OUT_OF_RANGE"):
+        buy.review({}, "", 0, lots)
