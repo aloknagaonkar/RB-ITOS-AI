@@ -94,3 +94,18 @@ def test_review_binds_exact_contract_and_does_not_submit(pilot, monkeypatch, lot
 def test_review_rejects_invalid_lot_count(lots):
     with pytest.raises(buy.ManualBuyBlocked, match="MANUAL_BUY_LOTS_OUT_OF_RANGE"):
         buy.review({}, "", 0, lots)
+
+
+def test_private_config_reuses_preview_token(tmp_path, monkeypatch):
+    monkeypatch.setattr(buy.Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("UPSTOX_ACCESS_TOKEN", "existing-token")
+    monkeypatch.delenv("HILEGA_MANUAL_BUY_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(buy, "read_pin", lambda path: {"scope": "test"})
+    root = tmp_path / "hilega-private"
+    root.mkdir(mode=0o700)
+    config = root / "manual-buy-settings.json"
+    config.touch(mode=0o600)
+    config.write_text('{"enabled": true, "max_debit_rupees": 10000, "fee_buffer_rupees": 50}')
+    assert buy.settings() == ("existing-token", {"scope": "test"}, Decimal(10000), Decimal(50))
+    config.chmod(0o644)
+    assert not buy.enabled()

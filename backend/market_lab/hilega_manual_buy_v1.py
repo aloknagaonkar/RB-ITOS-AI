@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import stat
 from contextlib import contextmanager
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -34,13 +35,55 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def local_settings():
+    root = Path.home() / "hilega-private"
+    path = root / "manual-buy-settings.json"
+    try:
+        parent = root.lstat()
+        require(stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.getuid()
+                and not parent.st_mode & 0o077, "MANUAL_CONFIG_DIRECTORY_NOT_PRIVATE")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd) as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and not info.st_mode & 0o077 and info.st_size <= 4096,
+                "MANUAL_CONFIG_NOT_PRIVATE")
+        value = json.load(stream)
+    require(isinstance(value, dict) and set(value) == {"enabled", "max_debit_rupees", "fee_buffer_rupees"}
+            and type(value["enabled"]) is bool, "MANUAL_CONFIG_INVALID")
+    return value
+
+
+def trading_settings():
+    config = local_settings()
+    if config is not None:
+        require(config["enabled"], "MANUAL_BUY_DISABLED")
+        return (os.getenv("HILEGA_MANUAL_BUY_ACCESS_TOKEN") or os.getenv("UPSTOX_ACCESS_TOKEN"),
+                config["max_debit_rupees"], config["fee_buffer_rupees"])
+    require(os.getenv("HILEGA_MANUAL_BUY_ENABLED") == "1", "MANUAL_BUY_DISABLED")
+    return (os.getenv("HILEGA_MANUAL_BUY_ACCESS_TOKEN"),
+            os.getenv("HILEGA_MANUAL_BUY_MAX_DEBIT_RUPEES"),
+            os.getenv("HILEGA_MANUAL_BUY_FEE_BUFFER_RUPEES"))
+
+
 def settings():
-    token = os.getenv("HILEGA_MANUAL_BUY_ACCESS_TOKEN", "")
-    require(os.getenv("HILEGA_MANUAL_BUY_ENABLED") == "1" and token, "MANUAL_BUY_DISABLED")
-    max_debit = number(os.getenv("HILEGA_MANUAL_BUY_MAX_DEBIT_RUPEES", ""))
-    fee = number(os.getenv("HILEGA_MANUAL_BUY_FEE_BUFFER_RUPEES", ""))
+    token, cap, buffer = trading_settings()
+    require(token, "MANUAL_BUY_TOKEN_MISSING")
+    max_debit = number(cap)
+    fee = number(buffer)
+    require(fee < max_debit, "MANUAL_FEE_BUFFER_EXCEEDS_CAP")
     pin = read_pin(Path.home() / "hilega-private/upstox-account-pin.json")
     return token, pin, max_debit, fee
+
+
+def enabled():
+    try:
+        settings()
+    except (ValueError, OSError):
+        return False
+    return True
 
 
 @contextmanager
@@ -172,6 +215,7 @@ def confirm(ticket_id, preview_provider, workspace_guard):
             and 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
             "ORDER_REVIEW_EXPIRED")
     workspace_guard()
+    require(settings() == (token, pin, cap, fee), "MANUAL_BUY_SETTINGS_CHANGED")
     with ledger() as db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT state,order_id FROM manual_buy WHERE id=?", (ticket_id,)).fetchone()

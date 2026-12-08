@@ -113,11 +113,13 @@ def manual_trade_preview(actor=Depends(authorize)):
     import httpx
     from .hilega_directional_live_shadow_ui_v1 import STEP_AUDIT_PATH, status as directional_status, trade_dashboard
     from .hilega_manual_trade_preview_v1 import ladder, select_trade, timestamp
+    from .hilega_manual_buy_v1 import enabled as manual_buy_enabled
 
     now = datetime.now(timezone.utc)
     wait = dict(action='WAIT', side=None, rows=[], execution_enabled=False)
     if mode() != 'SIMULATION_ONLY':
         return wait
+    wait['manual_buy_enabled'] = manual_buy_enabled()
     state = directional_status(fast=True)
     version = state.get('strategy_version')
     if (not state.get('directional_mode_active') or not version
@@ -155,7 +157,7 @@ def manual_trade_preview(actor=Depends(authorize)):
     return dict(wait, action=action, side=trade['option_side'], expiry=trade['expiry'],
                 strategy_version=version, signal_at=trade['signal_boundary'],
                 action_at=signal.isoformat() if signal else None,
-                rows=rows, manual_buy_enabled=os.getenv("HILEGA_MANUAL_BUY_ENABLED") == "1")
+                rows=rows)
 
 
 class ManualBuyReview(BaseModel):
