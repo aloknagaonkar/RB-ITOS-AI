@@ -1,5 +1,6 @@
 """Authenticated simulator controls with separate opt-in GET-only broker evidence."""
 from __future__ import annotations
+from functools import lru_cache
 import asyncio
 import hmac
 import os
@@ -97,10 +98,20 @@ class Command(BaseModel):
     position_id:str|None=None
     confirmation:str
 
+@lru_cache(maxsize=2)
+def _manual_preview_chain_verified(path, verification_window):
+    from .hilega_verified_audit_snapshot_v1 import verified_snapshot
+    try:
+        verified_snapshot(path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 @router.get('/manual-trade-preview')
 def manual_trade_preview(actor=Depends(authorize)):
     import httpx
-    from .hilega_directional_live_shadow_ui_v1 import status as directional_status, trade_dashboard
+    from .hilega_directional_live_shadow_ui_v1 import STEP_AUDIT_PATH, status as directional_status, trade_dashboard
     from .hilega_manual_trade_preview_v1 import ladder, select_trade, timestamp
 
     now = datetime.now(timezone.utc)
@@ -108,9 +119,13 @@ def manual_trade_preview(actor=Depends(authorize)):
     if mode() != 'SIMULATION_ONLY':
         return wait
     state = directional_status(fast=True)
-    if state.get('step_audit_chain_ok') is not True or not state.get('directional_mode_active'):
+    version = state.get('strategy_version')
+    if (not state.get('directional_mode_active') or not version
+            or not _manual_preview_chain_verified(STEP_AUDIT_PATH, int(now.timestamp()) // 15)):
         return wait
-    trade = select_trade(trade_dashboard().get('trades', []), now)
+    trades = [row for row in trade_dashboard().get('trades', [])
+              if row.get('strategy_version') == version]
+    trade = select_trade(trades, now)
     if trade is None:
         return wait
     token = os.getenv('UPSTOX_ACCESS_TOKEN', '')
@@ -123,7 +138,9 @@ def manual_trade_preview(actor=Depends(authorize)):
     events = payload.get('accepted_events') or []
     atm = next((row for row in rows if row['offset'] == 0), {})
     action = 'WAIT'
-    if signal and payload.get('reconstructed') is not True:
+    if (signal and payload.get('reconstructed') is not True
+            and payload.get('strategy_version') == version
+            and payload.get('strategy_id') == state.get('active_strategy_id')):
         age = (datetime.now(timezone.utc) - signal).total_seconds()
         if 0 <= age <= 120:
             exit_time = timestamp(trade.get('pending_exit_boundary'))
@@ -136,7 +153,8 @@ def manual_trade_preview(actor=Depends(authorize)):
                   and atm.get('ask') and any(event.startswith('ENTRY_') for event in events)):
                 action = 'BUY ' + trade['option_side']
     return dict(wait, action=action, side=trade['option_side'], expiry=trade['expiry'],
-                signal_at=trade['signal_boundary'], action_at=signal.isoformat() if signal else None,
+                strategy_version=version, signal_at=trade['signal_boundary'],
+                action_at=signal.isoformat() if signal else None,
                 rows=rows)
 
 
