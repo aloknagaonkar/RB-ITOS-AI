@@ -42,10 +42,12 @@ type Preview = {
  signal_at?:string
  action_at?:string|null
  manual_buy_enabled?:boolean
+ sandbox_buy_enabled?:boolean
  rows:PreviewRow[]
 }
 
 type BuyTicket = {
+ environment:"LIVE"|"SANDBOX"
  id:string
  strike:number
  side:string
@@ -63,11 +65,11 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
  const [buyPending,setBuyPending]=useState(false)
  const [lots,setLots]=useState(1)
  const [buyMessage,setBuyMessage]=useState('')
- async function manualBuy(step:'review'|'confirm', body:object){
+ async function manualBuy(step:'review'|'confirm', body:object, sandbox=false){
   setBuyPending(true)
   setBuyMessage('')
   try{
-   const response=await fetch('/api/hilega-production/manual-buy/'+step,{
+   const response=await fetch('/api/hilega-production/'+(sandbox?'manual-sandbox-buy':'manual-buy')+'/'+step,{
     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:JSON.stringify(body),
    })
@@ -78,12 +80,12 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
    }else if(step==='review'){
     setTicket(result)
    }else if(result.status==='ACKNOWLEDGED_NOT_FILLED'){
-    setBuyMessage('Upstox accepted order '+result.order_id+'. Fill unconfirmed. Check the Upstox order book.')
+    setBuyMessage((sandbox?'Upstox Sandbox':'Upstox')+' accepted order '+result.order_id+'. Fill unconfirmed.')
    }else{
-    setBuyMessage('Submission outcome unresolved. Check the Upstox order book before trying again.')
+    setBuyMessage('Submission outcome unresolved. Check the order book for the selected environment before trying again.')
    }
   }catch{
-   setBuyMessage(step==='confirm'?'Submission outcome unresolved. Check the Upstox order book before trying again.':'Order review unavailable.')
+   setBuyMessage(step==='confirm'?'Submission outcome unresolved. Check the order book for the selected environment before trying again.':'Order review unavailable.')
   }finally{
    if(step==='confirm')setTicket(null)
    setBuyPending(false)
@@ -121,22 +123,22 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
   </p>
   {failed?<p>Live preview feed unavailable.</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
   <p>{preview?.manual_buy_enabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.'}</p>
-  {preview?.manual_buy_enabled&&<label>Lots{' '}
+  {(preview?.manual_buy_enabled||preview?.sandbox_buy_enabled)&&<label>Lots{' '}
    <select value={lots} disabled={buyPending||!!ticket} onChange={event=>setLots(Number(event.target.value))}>
     <option value={1}>1</option>
     <option value={2}>2</option>
    </select>
   </label>}
   {buyMessage&&<p role="status">{buyMessage}</p>}
-  {ticket&&<section className="up-panel" aria-label="Review live buy order">
-   <h3>Confirm live buy</h3>
-   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · {ticket.lots} {ticket.lots===1?'lot':'lots'} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · Estimated debit with fee buffer ₹{ticket.estimated_debit}</p>
+  {ticket&&<section className="up-panel" aria-label="Review buy order">
+   <h3>{ticket.environment==='SANDBOX'?'Confirm Sandbox Buy':'Confirm Live Buy'}</h3>
+   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · {ticket.lots} {ticket.lots===1?'lot':'lots'} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · {ticket.environment==='SANDBOX'?'Simulated premium':'Estimated debit with fee buffer'} ₹{ticket.estimated_debit}</p>
    <button disabled={buyPending||age(ticket.reviewed_at)>45000||failed||!action?.startsWith('BUY ')}
-    onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:'CONFIRM_BUY'})}>Confirm Buy</button>
+    onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:ticket.environment==='SANDBOX'?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'},ticket.environment==='SANDBOX')}>{ticket.environment==='SANDBOX'?'Confirm Sandbox Buy':'Confirm Live Buy'}</button>
    <button disabled={buyPending} onClick={()=>setTicket(null)}>Cancel review</button>
   </section>}
   {!!preview?.rows.length&&<div className="up-scroll"><table><thead><tr>
-   <th>Strike</th><th>Signal premium</th><th>Live LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>{preview.manual_buy_enabled&&<th>Order</th>}
+   <th>Strike</th><th>Signal premium</th><th>Live LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>{(preview.manual_buy_enabled||preview.sandbox_buy_enabled)&&<th>Order</th>}
   </tr></thead><tbody>{preview.rows.map(row=>{
    const live=fresh(row)
    const points=live?row.points:null
@@ -146,9 +148,13 @@ function ManualTradePreview({clock,token}:{clock:number;token:string}){
     <td>{money(live?row.bid:null)}</td><td>{money(live?row.ask:null)}</td>
     <td>{points==null?'Unavailable':`${points>0?'+':''}${points.toFixed(2)}`}</td>
     <td>{live?`${(age(row.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
-    {preview.manual_buy_enabled&&<td><button
+    {(preview.manual_buy_enabled||preview.sandbox_buy_enabled)&&<td>{preview.manual_buy_enabled&&<button
      disabled={buyPending||!!ticket||!live||!row.ask||!action?.startsWith('BUY ')}
-     onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset,lots})}>Review Buy</button></td>}
+     onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset,lots})}>Review Live Buy</button>}
+     {preview.sandbox_buy_enabled&&<button
+      disabled={buyPending||!!ticket||!live||!row.ask||!action?.startsWith('BUY ')}
+      onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset,lots},true)}>Review Sandbox Buy</button>}
+    </td>}
    </tr>
   })}</tbody></table></div>}
  </section>

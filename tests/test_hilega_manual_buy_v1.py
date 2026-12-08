@@ -109,3 +109,38 @@ def test_private_config_reuses_preview_token(tmp_path, monkeypatch):
     assert buy.settings() == ("existing-token", {"scope": "test"}, Decimal(10000), Decimal(50))
     config.chmod(0o644)
     assert not buy.enabled()
+
+
+def test_sandbox_ticket_cannot_be_confirmed_live(pilot, monkeypatch):
+    send, preview = pilot
+    order = dict(quantity=65, price=100.0, instrument_token="NSE_FO|123")
+    stamp = preview["signal_at"]
+    sandbox_ticket = dict(order=order, reviewed_at=stamp, signal_at=stamp, offset=0)
+    monkeypatch.setenv("UPSTOX_ACCESS_TOKEN", "quote-token")
+    monkeypatch.setenv("UPSTOX_SANDBOX_ACCESS_TOKEN", "sandbox-token")
+    with buy.ledger(sandbox=True) as db:
+        db.execute("INSERT INTO manual_buy VALUES(?,?,?,?,?,NULL)",
+                   ("sandbox-ticket", "SANDBOX", "2026-12-08", "REVIEW", json.dumps(sandbox_ticket)))
+    with pytest.raises(buy.ManualBuyBlocked, match="ORDER_REVIEW_NOT_FOUND"):
+        buy.confirm("sandbox-ticket", lambda: preview, lambda: None)
+    with pytest.raises(buy.ManualBuyBlocked, match="ORDER_REVIEW_NOT_FOUND"):
+        buy.confirm_sandbox("first", lambda: preview)
+    send.assert_not_called()
+    first = buy.confirm_sandbox("sandbox-ticket", lambda: preview)
+    assert first == buy.confirm_sandbox("sandbox-ticket", lambda: pytest.fail("read on replay"))
+    send.assert_called_once_with("sandbox-token", order, sandbox=True)
+
+
+def test_sandbox_submit_uses_sandbox_host(monkeypatch):
+    http = Mock()
+    http.post.return_value.is_success = True
+    http.post.return_value.json.return_value = {"status": "success", "data": {"order_ids": ["sandbox-1"]}}
+    http.__enter__ = Mock(return_value=http)
+    http.__exit__ = Mock(return_value=False)
+    monkeypatch.setenv("HILEGA_MANUAL_BUY_ALGO_NAME", "live-only")
+    monkeypatch.setattr(buy.httpx, "Client", lambda **kwargs: http)
+    assert buy.submit_to_upstox("sandbox-token", {"quantity": 65}, sandbox=True)["order_id"] == "sandbox-1"
+    http.post.assert_called_once_with(
+        "https://api-sandbox.upstox.com/v3/order/place", json={"quantity": 65},
+        headers={"Authorization": "Bearer sandbox-token", "Accept": "application/json"},
+    )

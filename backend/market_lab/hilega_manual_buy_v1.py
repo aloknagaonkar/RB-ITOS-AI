@@ -20,6 +20,7 @@ from .hilega_production_broker_observation_v1 import Client, sanitize
 from .upstox_live_shadow_sources_v1 import UpstoxLiveShadowSourcesV1
 
 URL = "https://api-hft.upstox.com/v3/order/place"
+SANDBOX_URL = "https://api-sandbox.upstox.com/v3/order/place"
 
 
 class ManualBuyBlocked(ValueError):
@@ -86,10 +87,14 @@ def enabled():
     return True
 
 
+def sandbox_enabled():
+    return bool(os.getenv("UPSTOX_SANDBOX_ACCESS_TOKEN") and os.getenv("UPSTOX_ACCESS_TOKEN"))
+
+
 @contextmanager
-def ledger():
+def ledger(*, sandbox=False):
     root = Path.home() / "hilega-private"
-    path = root / "manual-buy-v1.sqlite"
+    path = root / ("manual-buy-sandbox-v1.sqlite" if sandbox else "manual-buy-v1.sqlite")
     fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     os.close(fd)
     require(path.is_file() and path.stat().st_uid == os.getuid()
@@ -125,9 +130,15 @@ def eligible(quote, signal_at, offset):
     return row
 
 
-def review(preview, signal_at, offset, lots=1):
+def review(preview, signal_at, offset, lots=1, *, sandbox=False):
     require(type(lots) is int and 1 <= lots <= 2, "MANUAL_BUY_LOTS_OUT_OF_RANGE")
-    token, pin, cap, fee = settings()
+    if sandbox:
+        require(sandbox_enabled(), "MANUAL_SANDBOX_UNAVAILABLE")
+        token = os.environ["UPSTOX_ACCESS_TOKEN"]
+        scope, cap, fee = "SANDBOX", None, Decimal(0)
+    else:
+        token, pin, cap, fee = settings()
+        scope = pin["scope"]
     session = market_window()
     row = eligible(preview, signal_at, offset)
     expiry = date.fromisoformat(preview["expiry"])
@@ -149,14 +160,14 @@ def review(preview, signal_at, offset, lots=1):
                   as_of=now().isoformat(), order_type="LIMIT", limit_price=row["ask"],
                   normalized_tick_rupees=normalized_tick(contract, profile=PROFILE))["body"]
     debit = Decimal(str(order["price"])) * order["quantity"] + fee
-    require(debit <= cap, "MANUAL_DEBIT_CAP_EXCEEDED")
+    require(cap is None or debit <= cap, "MANUAL_DEBIT_CAP_EXCEEDED")
     eligible(preview, signal_at, offset)
-    ticket = dict(id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"], lots=lots,
+    ticket = dict(environment="SANDBOX" if sandbox else "LIVE", id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"], lots=lots,
                   side=preview["side"], expiry=expiry.isoformat(), reviewed_at=now().isoformat(),
                   estimated_debit=str(debit), fee_buffer=str(fee), order=order)
-    with ledger() as db:
+    with ledger(sandbox=sandbox) as db:
         db.execute("INSERT INTO manual_buy VALUES(?,?,?,?,?,NULL)",
-                   (order_id, pin["scope"], session, "REVIEW", json.dumps(ticket)))
+                   (order_id, scope, session, "REVIEW", json.dumps(ticket)))
     return ticket
 
 
@@ -167,14 +178,14 @@ def num_strike(value):
         return None
 
 
-def submit_to_upstox(token, order):
+def submit_to_upstox(token, order, *, sandbox=False):
     headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
     algo_name = os.getenv("HILEGA_MANUAL_BUY_ALGO_NAME")
-    if algo_name:
+    if algo_name and not sandbox:
         headers["X-Algo-Name"] = algo_name
     try:
         with httpx.Client(timeout=8, follow_redirects=False, trust_env=False) as client:
-            response = client.post(URL, json=order, headers=headers)
+            response = client.post(SANDBOX_URL if sandbox else URL, json=order, headers=headers)
         return place_ack(response.json() if response.is_success else None)
     except (httpx.HTTPError, ValueError):
         return place_ack(None)
@@ -237,3 +248,43 @@ def confirm(ticket_id, preview_provider, workspace_guard):
     with ledger() as db:
         db.execute("UPDATE manual_buy SET state=?,order_id=? WHERE id=?", (state, broker_id, ticket_id))
     return dict(status=state, order_id=broker_id, fill_confirmed=False)
+
+
+def confirm_sandbox(ticket_id, preview_provider):
+    require(sandbox_enabled(), "MANUAL_SANDBOX_UNAVAILABLE")
+    token = os.environ["UPSTOX_SANDBOX_ACCESS_TOKEN"]
+    with ledger(sandbox=True) as db:
+        row = db.execute("SELECT session,state,data,order_id FROM manual_buy WHERE id=? AND scope='SANDBOX'",
+                         (ticket_id,)).fetchone()
+        require(row is not None, "ORDER_REVIEW_NOT_FOUND")
+        session, state, data, order_id = row
+        if state != "REVIEW":
+            return dict(status=state, order_id=order_id, fill_confirmed=False)
+        ticket = json.loads(data)
+        require(session == market_window()
+                and 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
+                "ORDER_REVIEW_EXPIRED")
+    order = ticket["order"]
+    quote = eligible(preview_provider(), ticket["signal_at"], ticket["offset"])
+    require(quote["instrument_key"] == order["instrument_token"]
+            and Decimal(str(quote["ask"])) == Decimal(str(order["price"])),
+            "QUOTE_CHANGED_REVIEW_AGAIN")
+    with ledger(sandbox=True) as db:
+        db.execute("BEGIN IMMEDIATE")
+        state, order_id = db.execute("SELECT state,order_id FROM manual_buy WHERE id=?", (ticket_id,)).fetchone()
+        if state != "REVIEW":
+            return dict(status=state, order_id=order_id, fill_confirmed=False)
+        require(session == market_window()
+                and 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
+                "ORDER_REVIEW_EXPIRED")
+        prior = db.execute("""SELECT 1 FROM manual_buy
+            WHERE state IN ('SUBMITTING', 'UNKNOWN_REQUIRES_RECONCILIATION') LIMIT 1""").fetchone()
+        require(prior is None, "MANUAL_SANDBOX_RECONCILIATION_REQUIRED")
+        db.execute("UPDATE manual_buy SET state='SUBMITTING' WHERE id=?", (ticket_id,))
+        db.commit()
+    ack = submit_to_upstox(token, order, sandbox=True)
+    order_id = ack.get("order_id")
+    state = "ACKNOWLEDGED_NOT_FILLED" if order_id else "UNKNOWN_REQUIRES_RECONCILIATION"
+    with ledger(sandbox=True) as db:
+        db.execute("UPDATE manual_buy SET state=?,order_id=? WHERE id=?", (state, order_id, ticket_id))
+    return dict(status=state, order_id=order_id, fill_confirmed=False)
