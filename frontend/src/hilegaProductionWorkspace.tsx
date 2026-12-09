@@ -28,6 +28,7 @@ async function call(token:string,body?:any,signal?:AbortSignal){
 type PreviewRow = {
  offset:number
  instrument_key?:string|null
+ lot_size?:number|null
  strike:number
  signal_premium:number|null
  ltp:number|null
@@ -49,7 +50,7 @@ type Preview = {
  rows:PreviewRow[]
 }
 
-const quoteFields = ['ltp','bid','ask','points'] as const
+const quoteFields = ['ltp','ask','points'] as const
 type QuoteField = typeof quoteFields[number]
 type DisplayQuote = {value:number;at:string}
 type PreviewDisplay = {
@@ -265,7 +266,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   </section>}
   {!sandbox&&orderEnabled&&autoError&&<p role="status">{autoError}</p>}
   {!!display?.ladder.length&&preview&&<div className="up-scroll"><table><thead><tr>
-   <th>Strike</th><th>Signal premium</th><th>LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>{orderEnabled&&<th>Order</th>}
+   <th>Strike</th><th>Signal premium</th><th>LTP</th><th>Est. premium ({lots} {lots===1?'lot':'lots'}, excl. fees)</th><th>Points since signal</th><th>Quote freshness</th>{orderEnabled&&<th>Order</th>}
   </tr></thead><tbody>{display.ladder.map(row=>{
    const key=strikeKey(row)
    const current=preview.rows.find(candidate=>strikeKey(candidate)===key)
@@ -275,11 +276,11 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
    const lastAt=savedTimes.length?new Date(Math.max(...savedTimes)).toISOString():null
    const retained=quoteFields.some(field=>quotes[field]&&(!live||current?.[field]==null||
     quotes[field]?.at!==current.quote_at))
-   const displayValue=(field:QuoteField)=>{
+   const displayValue=(field:QuoteField, multiplier=1)=>{
     const quote=quotes[field]
     if(!quote)return 'Unavailable'
     const stale=!live||current?.[field]==null||quote.at!==current.quote_at
-    const value=field==='points'?`${quote.value>0?'+':''}${quote.value.toFixed(2)}`:money(quote.value)
+    const value=field==='points'?`${quote.value>0?'+':''}${quote.value.toFixed(2)}`:money(quote.value*multiplier)
     return <span title={stale?`Last received ${new Date(quote.at).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})} IST`:undefined}>
      {value}{stale&&<small> · Last</small>}
     </span>
@@ -296,7 +297,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
    return <tr key={key}>
     <td>{row.strike} {preview.side} {row.offset===0&&<strong>ATM</strong>}</td>
     <td>{money(row.signal_premium)}</td><td>{displayValue('ltp')}</td>
-    <td>{displayValue('bid')}</td><td>{displayValue('ask')}</td>
+    <td>{row.lot_size?displayValue('ask',row.lot_size*lots):'Unavailable'}</td>
     <td>{displayValue('points')}</td>
     <td>{retained&&lastAt?`Last received · ${Math.max(0,age(lastAt)/1000).toFixed(1)}s old`:
      live?`${(age(current.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
