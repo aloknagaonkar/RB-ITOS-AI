@@ -224,6 +224,14 @@ def test_preview_keeps_active_manual_entry_after_sandbox_window(monkeypatch):
     assert result["action"] == "BUY PE"
     assert result["sandbox_action"] == "WAIT"
     assert result["rows"] == []
+    monkeypatch.setenv("UPSTOX_ACCESS_TOKEN", "test-token")
+    ladder = Mock(side_effect=AssertionError("signal-only preview must skip broker quotes"))
+    monkeypatch.setattr(preview, "ladder", ladder)
+    summary = workspace.manual_trade_preview("test", signal_only=True)
+    assert summary["action"] == "BUY PE"
+    assert summary["rows"] == []
+    ladder.assert_not_called()
+    monkeypatch.delenv("UPSTOX_ACCESS_TOKEN")
     trade["status"] = "CLOSED"
     assert workspace.manual_trade_preview("test")["action"] == "WAIT"
 

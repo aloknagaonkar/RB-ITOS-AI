@@ -45,6 +45,7 @@ type Preview = {
  action_at?:string|null
  manual_buy_enabled?:boolean
  sandbox_buy_enabled?:boolean
+ signalOnly?:boolean
  rows:PreviewRow[]
 }
 
@@ -150,7 +151,27 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   setTicket(null)
   setLadderReview(null)
   const controller=new AbortController()
+  async function fetchInitialSignal(){
+   try{
+    const response=await fetch('/api/hilega-production/manual-trade-preview?signal_only=true',{
+     headers:{Authorization:'Bearer '+token},
+     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]),cache:'no-store',
+    })
+    if(!response.ok)return
+    const value:Preview=await response.json()
+    if(!controller.signal.aborted){
+     setDisplay(previous=>previous??updatePreviewDisplay(null,{...value,rows:[],signalOnly:true}))
+    }
+   }catch{
+    // The full preview reports connection errors.
+   }
+  }
+  let firstPoll=true
   const stop=startLivePolling(async()=>{
+   if(firstPoll){
+    firstPoll=false
+    void fetchInitialSignal()
+   }
    const deadline=AbortSignal.timeout(30000)
    try{
     const response=await fetch('/api/hilega-production/manual-trade-preview',{
@@ -177,7 +198,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
  const candidate=sandbox?(preview?.sandbox_action??preview?.action):preview?.action
  const liveBuy=!sandbox&&candidate?.startsWith('BUY ')
  const action=!failed&&actionAge>=0&&(liveBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
- const signalAt=preview?.signal_at
+ const signalAt=preview?.signalOnly?undefined:preview?.signal_at
  useEffect(()=>{
   canPreflight.current=!sandbox&&!!orderEnabled&&!failed&&!!action?.startsWith('BUY ')&&
    !!preview?.rows.some(row=>row.ask&&fresh(row))
@@ -191,11 +212,12 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   const stop=startLivePolling(async()=>{
    if(!canPreflight.current||submitting.current||controller.signal.aborted)return
    setChecking(true)
+   const deadline=AbortSignal.timeout(30000)
    try{
     const response=await fetch('/api/hilega-production/manual-buy/review-ladder',{
      method:'POST',
      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]),
+     signal:AbortSignal.any([controller.signal,deadline]),
      body:JSON.stringify({signal_at:signalAt,lots}),
     })
     const result=await response.json()
@@ -207,7 +229,8 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
    }catch(error){
     if(!controller.signal.aborted){
      setLadderReview(null)
-     setAutoError(error instanceof Error?error.message:'Order checks unavailable.')
+     setAutoError(deadline.aborted?'Order checks timed out. Retrying…':
+      error instanceof Error?error.message:'Order checks unavailable.')
     }
    }finally{
     if(!controller.signal.aborted)setChecking(false)
@@ -224,7 +247,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   <p role="status"><strong>{failed?'Unavailable':preview?action:'Loading…'}</strong>
    {preview?.side&&<> · {preview.side} · Expiry {preview.expiry} · Entry signal {signalTime} IST</>}
   </p>
-  {failed?<p role="alert">{previewError}</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!display?.ladder.length&&<p>Strike ladder unavailable.</p>}
+  {failed?<p role="alert">{previewError}</p>:preview?.signalOnly&&preview.side?<p>Loading strike quotes…</p>:preview&&!preview.side?<p>No confirmed entry this session.</p>:preview&&!display?.ladder.length&&<p>Strike ladder unavailable.</p>}
   {preview&&!failed&&<p>{sandbox?(orderEnabled?'Confirmed orders go to Upstox Sandbox and use no real funds.':'Sandbox Buy is unavailable. Check the sandbox token.'):(orderEnabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.')}</p>}
   {orderEnabled&&<label>Lots{' '}
    <select value={lots} disabled={buyPending||(sandbox&&!!ticket)} onChange={event=>setLots(Number(event.target.value))}>

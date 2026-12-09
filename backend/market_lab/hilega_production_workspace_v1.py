@@ -109,7 +109,7 @@ def _manual_preview_chain_verified(path, verification_window):
 
 
 @router.get('/manual-trade-preview')
-def manual_trade_preview(actor=Depends(authorize)):
+def manual_trade_preview(actor=Depends(authorize), signal_only: bool = False):
     import httpx
     from .hilega_directional_live_shadow_ui_v1 import STEP_AUDIT_PATH, status as directional_status, trade_dashboard
     from .hilega_manual_trade_preview_v1 import ladder, select_trade, timestamp
@@ -133,7 +133,7 @@ def manual_trade_preview(actor=Depends(authorize)):
         return wait
     token = os.getenv('UPSTOX_ACCESS_TOKEN', '')
     try:
-        rows = ladder(trade, token, now) if token else []
+        rows = ladder(trade, token, now) if token and not signal_only else []
     except (ValueError, RuntimeError, KeyError, TypeError, httpx.HTTPError):
         rows = []
     payload = (state.get('latest_accepted_record') or {}).get('payload') or {}
