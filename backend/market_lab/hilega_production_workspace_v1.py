@@ -1,6 +1,7 @@
 """Authenticated simulator controls with separate opt-in GET-only broker evidence."""
 from __future__ import annotations
-from functools import lru_cache
+from threading import Lock
+from time import monotonic
 import asyncio
 import hmac
 import os
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter,Depends,HTTPException,Request
-from pydantic import BaseModel,ConfigDict
+from pydantic import BaseModel,ConfigDict,Field
 from .hilega_production_foundation.core import Store,SimBroker,Service,Blocked
 from . import hilega_production_broker_observation_v1 as broker_observation
 
@@ -98,30 +99,46 @@ class Command(BaseModel):
     position_id:str|None=None
     confirmation:str
 
-@lru_cache(maxsize=2)
-def _manual_preview_chain_verified(path, verification_window):
+_preview_verification_lock = Lock()
+_preview_verification = None
+
+
+def _manual_preview_chain_verified(path):
     from .hilega_verified_audit_snapshot_v1 import verified_snapshot
-    try:
-        verified_snapshot(path)
-        return True
-    except (OSError, ValueError):
-        return False
+
+    global _preview_verification
+    with _preview_verification_lock:
+        started = monotonic()
+        if _preview_verification is not None:
+            cached_path, cached_started, verified = _preview_verification
+            if path == cached_path and started - cached_started < 15:
+                return verified
+        try:
+            verified_snapshot(path)
+            verified = True
+        except (OSError, ValueError):
+            verified = False
+        _preview_verification = (path, started, verified)
+        return verified
 
 
 @router.get('/manual-trade-preview')
-def manual_trade_preview(actor=Depends(authorize)):
+def manual_trade_preview(actor=Depends(authorize), signal_only: bool = False):
     import httpx
     from .hilega_directional_live_shadow_ui_v1 import STEP_AUDIT_PATH, status as directional_status, trade_dashboard
     from .hilega_manual_trade_preview_v1 import ladder, select_trade, timestamp
+    from .hilega_manual_buy_v1 import enabled as manual_buy_enabled, sandbox_enabled
 
     now = datetime.now(timezone.utc)
-    wait = dict(action='WAIT', side=None, rows=[], execution_enabled=False)
+    wait = dict(action='WAIT', sandbox_action='WAIT', side=None, rows=[], execution_enabled=False)
     if mode() != 'SIMULATION_ONLY':
         return wait
+    wait['manual_buy_enabled'] = manual_buy_enabled()
+    wait['sandbox_buy_enabled'] = sandbox_enabled()
     state = directional_status(fast=True)
     version = state.get('strategy_version')
     if (not state.get('directional_mode_active') or not version
-            or not _manual_preview_chain_verified(STEP_AUDIT_PATH, int(now.timestamp()) // 15)):
+            or not _manual_preview_chain_verified(STEP_AUDIT_PATH)):
         return wait
     trades = [row for row in trade_dashboard().get('trades', [])
               if row.get('strategy_version') == version]
@@ -130,32 +147,150 @@ def manual_trade_preview(actor=Depends(authorize)):
         return wait
     token = os.getenv('UPSTOX_ACCESS_TOKEN', '')
     try:
-        rows = ladder(trade, token, now) if token else []
+        rows = ladder(trade, token, now) if token and not signal_only else []
     except (ValueError, RuntimeError, KeyError, TypeError, httpx.HTTPError):
         rows = []
     payload = (state.get('latest_accepted_record') or {}).get('payload') or {}
     signal = timestamp(payload.get('decision_timestamp'))
     events = payload.get('accepted_events') or []
     atm = next((row for row in rows if row['offset'] == 0), {})
-    action = 'WAIT'
+    action = sandbox_action = 'WAIT'
     if (signal and payload.get('reconstructed') is not True
             and payload.get('strategy_version') == version
             and payload.get('strategy_id') == state.get('active_strategy_id')):
         age = (datetime.now(timezone.utc) - signal).total_seconds()
-        if 0 <= age <= 120:
-            exit_time = timestamp(trade.get('pending_exit_boundary'))
-            if exit_time is None:
-                exit_time = next((timestamp(leg.get('exit_timestamp')) for leg in trade.get('legs', [])
-                                  if leg.get('relation_to_atm') == 0), None)
-            if signal == exit_time and atm.get('bid') and any('EXIT' in event for event in events):
-                action = 'SELL TO CLOSE'
-            elif (signal == timestamp(trade['signal_boundary']) and trade['status'] == 'ACTIVE'
-                  and atm.get('ask') and any(event.startswith('ENTRY_') for event in events)):
-                action = 'BUY ' + trade['option_side']
-    return dict(wait, action=action, side=trade['option_side'], expiry=trade['expiry'],
+        exit_time = timestamp(trade.get('pending_exit_boundary'))
+        if exit_time is None:
+            exit_time = next((timestamp(leg.get('exit_timestamp')) for leg in trade.get('legs', [])
+                              if leg.get('relation_to_atm') == 0), None)
+        if 0 <= age <= 120 and signal == exit_time and atm.get('bid') and any('EXIT' in event for event in events):
+            action = sandbox_action = 'SELL TO CLOSE'
+        elif (age >= 0 and signal == timestamp(trade['signal_boundary']) and trade['status'] == 'ACTIVE'
+              and any(event.startswith('ENTRY_') for event in events)):
+            action = 'BUY ' + trade['option_side']
+            if age <= 120 and atm.get('ask'):
+                sandbox_action = action
+    return dict(wait, action=action, sandbox_action=sandbox_action, side=trade['option_side'], expiry=trade['expiry'],
                 strategy_version=version, signal_at=trade['signal_boundary'],
                 action_at=signal.isoformat() if signal else None,
                 rows=rows)
+
+
+class ManualBuyReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    signal_at: str = Field(max_length=64)
+    offset: int = Field(ge=-5, le=5, strict=True)
+    lots: int = Field(default=1, ge=1, le=2, strict=True)
+
+
+class ManualBuyConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: UUID
+    confirmation: Literal["CONFIRM_BUY"]
+
+
+def require_manual_workspace():
+    from .hilega_preparation_runtime_v1 import summary
+    workspace = service()
+    snap = workspace.status()
+    stop = snap["durable_execution"]
+    if (snap["control"]["mode"] != "PAUSED" or snap["pending_entry_orders"]
+            or snap["ledger_remaining_quantity"] or stop["stop_requested"]
+            or stop["stop_generation"] != stop["handled_generation"]
+            or summary(workspace.store)["unresolved_preparation_count"]):
+        raise HTTPException(409, "PAUSED_AND_FLAT_WORKSPACE_REQUIRED")
+
+
+def manual_buy_call(operation):
+    import httpx
+    from .hilega_manual_buy_v1 import ManualBuyBlocked
+    try:
+        return operation()
+    except ManualBuyBlocked as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (ValueError, KeyError, TypeError, OSError, httpx.HTTPError):
+        raise HTTPException(503, "MANUAL_BUY_CHECK_UNAVAILABLE") from None
+
+
+class ManualBuyLadderReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    signal_at: str = Field(max_length=64)
+    lots: int = Field(default=1, ge=1, le=2, strict=True)
+
+
+@router.post("/manual-buy/review-ladder")
+def manual_buy_review_ladder(command: ManualBuyLadderReview, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import review_live_ladder
+    return manual_buy_call(lambda: review_live_ladder(
+        lambda: manual_trade_preview(actor), command.signal_at, command.lots, require_manual_workspace))
+
+
+@router.post("/manual-buy/review")
+def manual_buy_review(command: ManualBuyReview, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import review
+    require_manual_workspace()
+    return manual_buy_call(lambda: review(manual_trade_preview(actor), command.signal_at, command.offset, command.lots))
+
+
+@router.post("/manual-buy/confirm")
+def manual_buy_confirm(command: ManualBuyConfirmation, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import confirm
+    return manual_buy_call(lambda: confirm(command.ticket_id.hex,
+        lambda: manual_trade_preview(actor), require_manual_workspace))
+
+
+class SandboxBuyConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: UUID
+    confirmation: Literal["CONFIRM_SANDBOX_BUY"]
+
+
+@router.post("/manual-sandbox-buy/review")
+def manual_sandbox_buy_review(command: ManualBuyReview, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import review
+    return manual_buy_call(lambda: review(manual_trade_preview(actor),
+        command.signal_at, command.offset, command.lots, sandbox=True))
+
+
+@router.post("/manual-sandbox-buy/confirm")
+def manual_sandbox_buy_confirm(command: SandboxBuyConfirmation, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import confirm_sandbox
+    return manual_buy_call(lambda: confirm_sandbox(command.ticket_id.hex, lambda: manual_trade_preview(actor)))
+
+
+@router.get("/manual-sandbox-buy/orders")
+def manual_sandbox_buy_orders(actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import sandbox_order_report
+    return manual_buy_call(sandbox_order_report)
+
+
+class SandboxExitReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trade_id: UUID
+
+
+class SandboxExitConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: UUID
+    confirmation: Literal["CONFIRM_SANDBOX_SELL"]
+
+
+@router.get("/manual-sandbox-sell/trades")
+def manual_sandbox_trades(actor=Depends(authorize)):
+    from .hilega_manual_sandbox_exit_v1 import trade_report
+    return manual_buy_call(trade_report)
+
+
+@router.post("/manual-sandbox-sell/review")
+def manual_sandbox_sell_review(command: SandboxExitReview, actor=Depends(authorize)):
+    from .hilega_manual_sandbox_exit_v1 import review_exit
+    return manual_buy_call(lambda: review_exit(command.trade_id.hex))
+
+
+@router.post("/manual-sandbox-sell/confirm")
+def manual_sandbox_sell_confirm(command: SandboxExitConfirmation, actor=Depends(authorize)):
+    from .hilega_manual_sandbox_exit_v1 import confirm_exit
+    return manual_buy_call(lambda: confirm_exit(command.ticket_id.hex))
 
 
 @router.get('/execution-preparation/pricing')

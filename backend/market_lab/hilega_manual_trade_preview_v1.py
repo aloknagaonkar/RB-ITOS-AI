@@ -91,13 +91,21 @@ def ladder(trade, token, now):
     with httpx.Client(timeout=3) as client, _lock:
         source = UpstoxLiveShadowSourcesV1(token, client=client)
         if not _anchor or _anchor[0] != anchor:
-            contracts = _normalize_contracts(source.option_contracts("NSE_INDEX|Nifty 50", expiry), expiry=expiry)
+            contract_rows = list(source.option_contracts("NSE_INDEX|Nifty 50", expiry))
+            contracts = _normalize_contracts(contract_rows, expiry=expiry)
+            lot_sizes = {}
+            for contract in contract_rows:
+                if not isinstance(contract, dict) or contract.get("expiry") != expiry.isoformat():
+                    continue
+                size = positive(contract.get("lot_size"))
+                if size is not None and float(size).is_integer():
+                    lot_sizes[contract.get("instrument_key")] = int(size)
             for leg in trade.get("legs", []):
                 if leg.get("instrument_key") and positive(leg.get("strike")):
                     contracts[(float(leg["strike"]), side)] = leg["instrument_key"]
-            _anchor = (anchor, contracts)
+            _anchor = (anchor, contracts, lot_sizes)
             _baselines.clear()
-        contracts = _anchor[1]
+        _, contracts, lot_sizes = _anchor
         strikes = [(offset, atm + offset * 50) for offset in range(-5, 6)]
         keys = tuple(dict.fromkeys(key for _, strike in strikes
                                    if (key := contracts.get((strike, side)))))
@@ -113,6 +121,7 @@ def ladder(trade, token, now):
     except (ValueError, RuntimeError, KeyError, TypeError, httpx.HTTPError):
         quotes = {}
     assessed = datetime.now(timezone.utc)
-    return [dict(offset=offset, strike=strike, signal_premium=baselines.get(key),
+    return [dict(offset=offset, strike=strike, instrument_key=key, lot_size=lot_sizes.get(key),
+                 signal_premium=baselines.get(key),
                  **project_quote(quotes.get(key, {}), assessed, baselines.get(key)))
             for offset, strike in strikes for key in (contracts.get((strike, side)),)]

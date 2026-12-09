@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {startLivePolling} from './hilegaLivePolling'
 import './hilegaProductionWorkspace.css'
 
@@ -27,6 +27,8 @@ async function call(token:string,body?:any,signal?:AbortSignal){
 }
 type PreviewRow = {
  offset:number
+ instrument_key?:string|null
+ lot_size?:number|null
  strike:number
  signal_premium:number|null
  ltp:number|null
@@ -37,70 +39,435 @@ type PreviewRow = {
 }
 type Preview = {
  action:string
+ sandbox_action?:string
  side:'CE'|'PE'|null
  expiry?:string
  signal_at?:string
  action_at?:string|null
+ manual_buy_enabled?:boolean
+ sandbox_buy_enabled?:boolean
+ signalOnly?:boolean
  rows:PreviewRow[]
 }
 
-function ManualTradePreview({clock,token}:{clock:number;token:string}){
- const [preview,setPreview]=useState<Preview|null>(null)
- const [failed,setFailed]=useState(false)
+const quoteFields = ['ltp','ask','points'] as const
+type QuoteField = typeof quoteFields[number]
+type DisplayQuote = {value:number;at:string}
+type PreviewDisplay = {
+ preview:Preview
+ ladder:PreviewRow[]
+ quotes:Record<string,Partial<Record<QuoteField,DisplayQuote>>>
+}
+const strikeKey=(row:PreviewRow)=>row.instrument_key??String(row.strike)
+
+function updatePreviewDisplay(previous:PreviewDisplay|null, preview:Preview):PreviewDisplay {
+ const sameSignal=previous!==null&&!!preview.signal_at&&!!preview.side&&
+  previous.preview.signal_at===preview.signal_at&&previous.preview.side===preview.side&&
+  previous.preview.expiry===preview.expiry
+ const ladder=preview.rows.length||!sameSignal?preview.rows:previous.ladder
+ const quotes:PreviewDisplay['quotes']={}
+ for(const row of ladder){
+  const key=strikeKey(row)
+  const fields={...(sameSignal?previous.quotes[key]:undefined)}
+  const at=preview.rows.length?row.quote_at:null
+  if(at&&Number.isFinite(Date.parse(at))){
+   for(const field of quoteFields){
+    const value=row[field]
+    const prior=fields[field]
+    if(typeof value==='number'&&Number.isFinite(value)&&(!prior||Date.parse(at)>=Date.parse(prior.at))){
+     fields[field]={value,at}
+    }
+   }
+  }
+  quotes[key]=fields
+ }
+ return {preview,ladder,quotes}
+}
+
+type BuyTicket = {
+ environment:"LIVE"|"SANDBOX"
+ id:string
+ strike:number
+ side:string
+ expiry:string
+ lots:number
+ reviewed_at:string
+ estimated_debit:string
+ signal_at:string
+ offset:number
+ preflight?:{ready:boolean;blocker:string|null}
+ order:{quantity:number;price:number;instrument_token:string}
+}
+
+function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:string;sandbox?:boolean}){
+ const title=sandbox?'Sandbox Trade Preview':'Manual Trade Preview'
+ const [display,setDisplay]=useState<PreviewDisplay|null>(null)
+ const preview=display?.preview??null
+ const [previewError,setPreviewError]=useState('')
+ const failed=!!previewError
+ const [ticket,setTicket]=useState<BuyTicket|null>(null)
+ const [buyPending,setBuyPending]=useState(false)
+ const [lots,setLots]=useState(1)
+ const [buyMessage,setBuyMessage]=useState('')
+ const [checking,setChecking]=useState(false)
+ const [autoError,setAutoError]=useState('')
+ const [ladderReview,setLadderReview]=useState<{
+  signal_at:string;lots:number;rows:Record<string,{ticket:BuyTicket|null;blocker:string|null}>
+ }|null>(null)
+ const canPreflight=useRef(false)
+ const submitting=useRef(false)
+ async function manualBuy(step:'review'|'confirm', body:object){
+  if(submitting.current)return
+  submitting.current=true
+  setBuyPending(true)
+  setBuyMessage('')
+  try{
+   const response=await fetch('/api/hilega-production/'+(sandbox?'manual-sandbox-buy':'manual-buy')+'/'+step,{
+    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify(body),
+   })
+   const result=await response.json()
+   if(!response.ok){
+    if(step==='confirm' && response.status>=500)throw new Error()
+    setBuyMessage(typeof result.detail==='string'?result.detail.replaceAll('_',' '):'Order check failed.')
+   }else if(step==='review'){
+    if(result.environment!==(sandbox?'SANDBOX':'LIVE'))throw new Error('Unexpected order environment')
+    setTicket(result)
+   }else if(result.status==='ACKNOWLEDGED_NOT_FILLED'){
+    setBuyMessage((sandbox?'Upstox Sandbox':'Upstox')+' accepted order '+result.order_id+'. Fill unconfirmed.')
+   }else{
+    setBuyMessage('Submission outcome unresolved. Check the order book for the selected environment before trying again.')
+   }
+  }catch{
+   setBuyMessage(step==='confirm'?'Submission outcome unresolved. Check the order book for the selected environment before trying again.':'Order review unavailable.')
+  }finally{
+   if(step==='confirm'){setTicket(null);setLadderReview(null)}
+   submitting.current=false
+   setBuyPending(false)
+  }
+ }
  useEffect(()=>{
+  setDisplay(null)
+  setPreviewError('')
+  setTicket(null)
+  setLadderReview(null)
   const controller=new AbortController()
+  async function fetchInitialSignal(){
+   try{
+    const response=await fetch('/api/hilega-production/manual-trade-preview?signal_only=true',{
+     headers:{Authorization:'Bearer '+token},
+     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)]),cache:'no-store',
+    })
+    if(!response.ok)return
+    const value:Preview=await response.json()
+    if(!controller.signal.aborted){
+     setDisplay(previous=>previous??updatePreviewDisplay(null,{...value,rows:[],signalOnly:true}))
+    }
+   }catch{
+    // The full preview reports connection errors.
+   }
+  }
+  let firstPoll=true
   const stop=startLivePolling(async()=>{
+   if(firstPoll){
+    firstPoll=false
+    void fetchInitialSignal()
+   }
+   const deadline=AbortSignal.timeout(30000)
    try{
     const response=await fetch('/api/hilega-production/manual-trade-preview',{
-     headers:{Authorization:'Bearer '+token},signal:controller.signal,cache:'no-store',
+     headers:{Authorization:'Bearer '+token},
+     signal:AbortSignal.any([controller.signal,deadline]),cache:'no-store',
     })
-    if(!response.ok)throw new Error('Preview unavailable')
-    const value=await response.json()
-    if(!controller.signal.aborted){setPreview(value);setFailed(false)}
-   }catch{
-    if(!controller.signal.aborted)setFailed(true)
+    if(response.status===401||response.status===403)throw new Error('Workspace access denied. Reconnect with the workspace control key.')
+    if(!response.ok)throw new Error(`Trade preview returned HTTP ${response.status}.`)
+    const value:Preview=await response.json()
+    if(!controller.signal.aborted){setDisplay(previous=>updatePreviewDisplay(previous,value));setPreviewError('')}
+   }catch(error){
+    if(!controller.signal.aborted)setPreviewError(deadline.aborted?'Trade preview timed out. Retrying…':
+     error instanceof Error?error.message:'Trade preview unavailable. Retrying…')
    }
   },2000)
   return()=>{controller.abort();stop()}
  },[token])
 
+ const orderEnabled=sandbox?preview?.sandbox_buy_enabled:preview?.manual_buy_enabled
  const age=(value?:string|null)=>value?clock-Date.parse(value):Infinity
  const fresh=(row:PreviewRow)=>!failed&&age(row.quote_at)>=0&&age(row.quote_at)<=10000
  const atm=preview?.rows.find(row=>row.offset===0)
  const actionAge=age(preview?.action_at)
- const action=atm&&fresh(atm)&&actionAge>=0&&actionAge<=120000?preview?.action:'WAIT'
+ const candidate=sandbox?(preview?.sandbox_action??preview?.action):preview?.action
+ const liveBuy=!sandbox&&candidate?.startsWith('BUY ')
+ const action=!failed&&actionAge>=0&&(liveBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
+ const signalAt=preview?.signalOnly?undefined:preview?.signal_at
+ useEffect(()=>{
+  canPreflight.current=!sandbox&&!!orderEnabled&&!failed&&!!action?.startsWith('BUY ')&&
+   !!preview?.rows.some(row=>row.ask&&fresh(row))
+ })
+ useEffect(()=>{
+  setLadderReview(null)
+  setChecking(false)
+  setAutoError('')
+  if(sandbox||!signalAt||!orderEnabled||buyPending)return
+  const controller=new AbortController()
+  const stop=startLivePolling(async()=>{
+   if(!canPreflight.current||submitting.current||controller.signal.aborted)return
+   setChecking(true)
+   const deadline=AbortSignal.timeout(30000)
+   try{
+    const response=await fetch('/api/hilega-production/manual-buy/review-ladder',{
+     method:'POST',
+     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+     signal:AbortSignal.any([controller.signal,deadline]),
+     body:JSON.stringify({signal_at:signalAt,lots}),
+    })
+    const result=await response.json()
+    if(controller.signal.aborted||submitting.current)return
+    if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail.replaceAll('_',' '):'Order checks unavailable.')
+    if(result.signal_at!==signalAt||result.lots!==lots)throw new Error('Unexpected order checks.')
+    setLadderReview(result)
+    setAutoError('')
+   }catch(error){
+    if(!controller.signal.aborted){
+     setLadderReview(null)
+     setAutoError(deadline.aborted?'Order checks timed out. Retrying…':
+      error instanceof Error?error.message:'Order checks unavailable.')
+    }
+   }finally{
+    if(!controller.signal.aborted)setChecking(false)
+   }
+  },8000)
+  return()=>{controller.abort();stop()}
+ },[sandbox,signalAt,orderEnabled,lots,token,buyPending])
+ const sandboxConfirmReady=!!ticket&&!buyPending&&age(ticket.reviewed_at)<=45000&&!failed&&!!action?.startsWith('BUY ')
  const signalTime=preview?.signal_at?new Date(preview.signal_at).toLocaleTimeString('en-IN',{
   timeZone:'Asia/Kolkata',hour12:false,
  }):'—'
- return <section className="up-panel" aria-label="Manual trade preview">
-  <h2>Manual Trade Preview</h2>
-  <p role="status"><strong>{action}</strong>
+ return <section className="up-panel" aria-label={title}>
+  <h2>{title}</h2>
+  <p role="status"><strong>{failed?'Unavailable':preview?action:'Loading…'}</strong>
    {preview?.side&&<> · {preview.side} · Expiry {preview.expiry} · Entry signal {signalTime} IST</>}
   </p>
-  {failed?<p>Live preview feed unavailable.</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
-  {!!preview?.rows.length&&<div className="up-scroll"><table><thead><tr>
-   <th>Strike</th><th>Signal premium</th><th>Live LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>
-  </tr></thead><tbody>{preview.rows.map(row=>{
-   const live=fresh(row)
-   const points=live?row.points:null
-   return <tr key={row.offset}>
+  {failed?<p role="alert">{previewError}</p>:preview?.signalOnly&&preview.side?<p>Loading strike quotes…</p>:preview&&!preview.side?<p>No confirmed entry this session.</p>:preview&&!display?.ladder.length&&<p>Strike ladder unavailable.</p>}
+  {preview&&!failed&&<p>{sandbox?(orderEnabled?'Confirmed orders go to Upstox Sandbox and use no real funds.':'Sandbox Buy is unavailable. Check the sandbox token.'):(orderEnabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.')}</p>}
+  {orderEnabled&&<label>Lots{' '}
+   <select value={lots} disabled={buyPending||(sandbox&&!!ticket)} onChange={event=>setLots(Number(event.target.value))}>
+    <option value={1}>1</option>
+    <option value={2}>2</option>
+   </select>
+  </label>}
+  {buyMessage&&<p role="status">{buyMessage}</p>}
+  {sandbox&&ticket&&<section className="up-panel" aria-label="Buy order details">
+   <h3>Confirm Sandbox Buy</h3>
+   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · {ticket.lots} {ticket.lots===1?'lot':'lots'} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · Simulated premium ₹{ticket.estimated_debit}</p>
+   <button disabled={!sandboxConfirmReady}
+    onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:'CONFIRM_SANDBOX_BUY'})}>Confirm Sandbox Buy</button>
+   <button disabled={buyPending} onClick={()=>setTicket(null)}>Cancel review</button>
+  </section>}
+  {!sandbox&&orderEnabled&&autoError&&<p role="status">{autoError}</p>}
+  {!!display?.ladder.length&&preview&&<div className="up-scroll"><table><thead><tr>
+   <th>Strike</th><th>Signal premium</th><th>LTP</th><th>Est. premium ({lots} {lots===1?'lot':'lots'}, excl. fees)</th><th>Points since signal</th><th>Quote freshness</th>{orderEnabled&&<th>Order</th>}
+  </tr></thead><tbody>{display.ladder.map(row=>{
+   const key=strikeKey(row)
+   const current=preview.rows.find(candidate=>strikeKey(candidate)===key)
+   const live=!!current&&fresh(current)
+   const quotes=display.quotes[key]??{}
+   const savedTimes=quoteFields.flatMap(field=>quotes[field]?[Date.parse(quotes[field].at)]:[])
+   const lastAt=savedTimes.length?new Date(Math.max(...savedTimes)).toISOString():null
+   const retained=quoteFields.some(field=>quotes[field]&&(!live||current?.[field]==null||
+    quotes[field]?.at!==current.quote_at))
+   const displayValue=(field:QuoteField, multiplier=1)=>{
+    const quote=quotes[field]
+    if(!quote)return 'Unavailable'
+    const stale=!live||current?.[field]==null||quote.at!==current.quote_at
+    const value=field==='points'?`${quote.value>0?'+':''}${quote.value.toFixed(2)}`:money(quote.value*multiplier)
+    return <span title={stale?`Last received ${new Date(quote.at).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})} IST`:undefined}>
+     {value}{stale&&<small> · Last</small>}
+    </span>
+   }
+   const result=ladderReview?.signal_at===signalAt&&ladderReview?.lots===lots?ladderReview?.rows[row.offset]:undefined
+   const order=result?.ticket
+   const orderAge=age(order?.reviewed_at)
+   const ready=!!order&&order.environment==='LIVE'&&order.preflight?.ready===true&&orderAge>=0&&orderAge<=45000&&
+    !!live&&!!current?.ask&&order.order.instrument_token===current.instrument_key&&order.order.price===current.ask&&
+    !!action?.startsWith('BUY ')&&!buyPending
+   const blocker=ready?'Ready':buyPending?'Submitting order…':autoError?'See account checks above':
+    !action?.startsWith('BUY ')?'Waiting for a Buy signal':!live||!current?.ask?'Waiting for a fresh ask':
+    result?.blocker?.replaceAll('_',' ')??(checking?'Checking…':order?'Waiting for a matching review':'Waiting for checks')
+   return <tr key={key}>
     <td>{row.strike} {preview.side} {row.offset===0&&<strong>ATM</strong>}</td>
-    <td>{money(row.signal_premium)}</td><td>{money(live?row.ltp:null)}</td>
-    <td>{money(live?row.bid:null)}</td><td>{money(live?row.ask:null)}</td>
-    <td>{points==null?'Unavailable':`${points>0?'+':''}${points.toFixed(2)}`}</td>
-    <td>{live?`${(age(row.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
+    <td>{money(row.signal_premium)}</td><td>{displayValue('ltp')}</td>
+    <td>{row.lot_size?displayValue('ask',row.lot_size*lots):'Unavailable'}</td>
+    <td>{displayValue('points')}</td>
+    <td>{retained&&lastAt?`Last received · ${Math.max(0,age(lastAt)/1000).toFixed(1)}s old`:
+     live?`${(age(current.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
+    {orderEnabled&&<td>{sandbox?<button
+     disabled={buyPending||!!ticket||!live||!current?.ask||!action?.startsWith('BUY ')}
+     onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset,lots})}>
+      Review Sandbox Buy
+    </button>:<>
+     {order&&<div>{order.lots} {order.lots===1?'lot':'lots'} · Qty {order.order.quantity} · Limit {money(order.order.price)} · Est. debit {money(order.estimated_debit)}</div>}
+     <button className={ready?'up-confirm-ready':undefined} disabled={!ready}
+      aria-label={`Confirm Live Buy ${row.strike} ${preview.side}`}
+      onClick={()=>{if(ready&&order)void manualBuy('confirm',{ticket_id:order.id,confirmation:'CONFIRM_BUY'})}}>Confirm Live Buy</button>
+     <div>{blocker}</div>
+    </>}</td>}
    </tr>
   })}</tbody></table></div>}
  </section>
 }
 
+type SandboxOrder = {
+ id:string
+ order_id:string|null
+ strike:number
+ side:string
+ expiry:string
+ quantity:number
+ submission_status:string
+ broker_status:string|null
+ filled_quantity:number|null
+ average_price:number|null
+ verification:string
+}
+
+function SandboxOrders({token}:{token:string}){
+ const [orders,setOrders]=useState<SandboxOrder[]|null>(null)
+ const [pending,setPending]=useState(false)
+ const [error,setError]=useState('')
+ async function refresh(){
+  setPending(true)
+  setError('')
+  setOrders(null)
+  try{
+   const response=await fetch('/api/hilega-production/manual-sandbox-buy/orders',{
+    headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000),cache:'no-store',
+   })
+   if(!response.ok)throw new Error()
+   const value=await response.json()
+   setOrders(value.orders)
+  }catch{setError('Sandbox order status is unavailable.')}
+  finally{setPending(false)}
+ }
+ return <section className="up-panel">
+  <h2>Sandbox manual orders &amp; fills</h2>
+  <button disabled={pending} onClick={()=>void refresh()}>{pending?'Checking Sandbox…':'Refresh Sandbox orders'}</button>
+  {error&&<p role="status">{error}</p>}
+  {orders?.length===0&&<p>No submitted manual Sandbox Buy orders.</p>}
+  {!!orders?.length&&<div className="up-scroll"><table><thead><tr>
+   <th>Contract</th><th>Sandbox order ID</th><th>Status</th><th>Filled / requested</th><th>Average fill</th>
+  </tr></thead><tbody>{orders.map(order=><tr key={order.id}>
+   <td>{order.strike} {order.side} · {order.expiry}</td><td>{fmt(order.order_id)}</td>
+   <td>{order.broker_status??order.submission_status}{order.verification!=='VERIFIED'&&' · Fill unverified'}</td>
+   <td>{fmt(order.filled_quantity)} / {order.quantity}</td><td>{money(order.average_price)}</td>
+  </tr>)}</tbody></table></div>}
+ </section>
+}
+
+type SandboxTrade = {
+ id:string
+ strike:number
+ side:string
+ expiry:string
+ status:string
+ remaining?:number
+ average_entry?:number
+ average_exit?:number
+ bid?:number
+ realised_gross?:number
+ unrealised_gross?:number
+ can_exit:boolean
+}
+type SandboxExit = {id:string;strike:number;side:string;expiry:string;order:{quantity:number;price:number}}
+
+function SandboxTradeView({token,section}:{token:string;section:string}){
+ const [trades,setTrades]=useState<SandboxTrade[]|null>(null)
+ const [ticket,setTicket]=useState<SandboxExit|null>(null)
+ const [pending,setPending]=useState(false)
+ const [message,setMessage]=useState('')
+ async function request(step:'trades'|'review'|'confirm', body?:object){
+  setPending(true)
+  setMessage('')
+  try{
+   const response=await fetch('/api/hilega-production/manual-sandbox-sell/'+step,{
+    method:body?'POST':'GET',
+    headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
+    body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000),cache:'no-store',
+   })
+   const result=await response.json()
+   if(!response.ok)throw new Error(response.status<500&&typeof result.detail==='string'?result.detail.replaceAll('_',' '):'Request unavailable.')
+   if(step==='trades')setTrades(result.trades)
+   if(step==='review')setTicket(result)
+   if(step==='confirm'){
+    setTrades(null)
+    setMessage(result.order_id?'Sandbox accepted exit '+result.order_id+'. Refresh to verify fills.':'Sandbox exit outcome unresolved. Reconcile before retrying.')
+   }
+  }catch(error){
+   if(step==='trades'||step==='confirm')setTrades(null)
+   setMessage(step==='confirm'?'Sandbox exit: '+(error as Error).message+' Refresh to verify status.':(error as Error).message)
+  }finally{
+   if(step==='confirm')setTicket(null)
+   setPending(false)
+  }
+ }
+ const visible=trades?.filter(trade=>section==='Closed trades'?trade.status==='CLOSED':
+  section==='Active positions'?trade.status!=='CLOSED':true)
+ return <section className="up-panel">
+  <h2>Sandbox {section}</h2>
+  <p>Based on the five most recent manual Sandbox Buy orders. P&amp;L excludes charges.</p>
+  <button disabled={pending||!!ticket} onClick={()=>void request('trades')}>{pending?'Checking Sandbox…':'Refresh Sandbox trades'}</button>
+  {message&&<p role="status">{message}</p>}
+  {ticket&&<section className="up-panel" aria-label="Review Sandbox Sell">
+   <h3>Review Sandbox Sell</h3>
+   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)}</p>
+   <button disabled={pending} onClick={()=>void request('confirm',{ticket_id:ticket.id,confirmation:'CONFIRM_SANDBOX_SELL'})}>Confirm Sandbox Sell</button>
+   <button disabled={pending} onClick={()=>setTicket(null)}>Cancel review</button>
+  </section>}
+  {visible?.length===0&&<p>No matching trades in the recent Sandbox orders.</p>}
+  {!!visible?.length&&<div className="up-scroll"><table><thead><tr>
+   <th>Contract</th><th>Status</th><th>Remaining</th><th>Average entry</th><th>Average exit</th><th>Bid at refresh</th>
+   <th>Realised gross</th><th>Unrealised gross</th>{section==='Active positions'&&<th>Exit</th>}
+  </tr></thead><tbody>{visible.map(trade=><tr key={trade.id}>
+   <td>{trade.strike} {trade.side} · {trade.expiry}</td><td>{trade.status.replaceAll('_',' ')}</td>
+   <td>{fmt(trade.remaining)}</td><td>{money(trade.average_entry)}</td><td>{money(trade.average_exit)}</td>
+   <td>{money(trade.bid)}</td><td>{money(trade.realised_gross)}</td><td>{money(trade.unrealised_gross)}</td>
+   {section==='Active positions'&&<td><button disabled={!trade.can_exit||pending||!!ticket}
+    onClick={()=>void request('review',{trade_id:trade.id})}>Review Sandbox Sell</button></td>}
+  </tr>)}</tbody></table></div>}
+ </section>
+}
+
+const tradingModes = ['Automated Live Trading','Manual Live Trading','Sandbox Trading'] as const
+type TradingMode = typeof tradingModes[number]
+const manualSections = ['Trade Preview','Orders & fills','Active positions','Closed trades','P&L'] as const
+
+function ManualTradingMode({sandbox,clock,token}:{sandbox:boolean;clock:number;token:string}){
+ const [section,setSection]=useState<typeof manualSections[number]>('Trade Preview')
+ const label=sandbox?'Sandbox':'Manual Live'
+ return <>
+  <nav className="up-tabs" aria-label={label+' functions'}>{manualSections.map(name=>
+   <button key={name} aria-pressed={section===name} onClick={()=>setSection(name)}>{name}</button>
+  )}</nav>
+  {section==='Trade Preview'&&<ManualTradePreview clock={clock} token={token} sandbox={sandbox}/>}
+  {section==='Orders & fills'&&(sandbox?<SandboxOrders token={token}/>:<section className="up-panel">
+   <h2>Manual Live orders &amp; fills</h2><p>Check the Upstox live order book for order status and fills. Dashboard reconciliation is pending.</p>
+  </section>)}
+  {sandbox&&(section==='Active positions'||section==='Closed trades'||section==='P&L')&&<SandboxTradeView key={section} token={token} section={section}/>}
+  {(!sandbox&&(section==='Closed trades'||section==='Active positions'||section==='P&L'))&&<section className="up-panel">
+   <h2>{label} {section}</h2>
+   <p>{section==='P&L'?'Realised and unrealised P&L are unavailable until entry and exit fills are linked.':'Broker position and exit reconciliation are pending.'}</p>
+  </section>}
+ </>
+}
+
 export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrategy:()=>void}){
  const [draft,setDraft]=useState(''),[token,setToken]=useState(''),[data,setData]=useState<Snapshot|null>(null)
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[received,setReceived]=useState(0),[clock,setClock]=useState(Date.now())
- const [tab,setTab]=useState('Manual Trade Preview'),[message,setMessage]=useState('')
+ const [mode,setMode]=useState<TradingMode>('Manual Live Trading')
+ const [tab,setTab]=useState('Overview'),[message,setMessage]=useState('')
  useEffect(()=>{const t=window.setInterval(()=>setClock(Date.now()),1000);return()=>window.clearInterval(t)},[])
  useEffect(()=>{
-  if(!token)return
+  if(!token||mode!=='Automated Live Trading')return
   let active=true;const controller=new AbortController()
   const stop=startLivePolling(async()=>{
    try{const value=await call(token,undefined,controller.signal)
@@ -109,7 +476,7 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
    }catch(e){if(active)setError((e as Error).message)}
   },2000)
   return()=>{active=false;controller.abort();stop()}
- },[token])
+ },[token,mode])
  const stale=!!error||!received||clock-received>10000
  const broker=data?.broker_observation
  const brokerFresh=!!broker&&!stale&&broker.status==='LIVE_READ_ONLY'&&Number.isFinite(Date.parse(broker.generated_at))&&clock-Date.parse(broker.generated_at)>=0&&clock-Date.parse(broker.generated_at)<=90000
@@ -132,20 +499,26 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
   }catch(e){setMessage('Command not confirmed: '+(e as Error).message)}finally{setBusy(false)}
  }
  return <div className="up-production">
-  <div className="up-warning"><strong>PRODUCTION SUBMISSION DISABLED</strong><p>This preparation workspace does not control the current Hilega/Sandbox worker. Controls below apply only to a separate simulator. No real Upstox orders are sent.</p></div>
+  <nav className="up-tabs" aria-label="Trading mode">{tradingModes.map(name=>
+   <button key={name} aria-pressed={mode===name} onClick={()=>setMode(name)}>{name}</button>
+  )}</nav>
+  {mode==='Automated Live Trading'&&<div className="up-warning"><strong>AUTOMATED LIVE SUBMISSION DISABLED</strong>
+   <p>Preparation and simulator controls are available below.</p></div>}
   <div className="up-auth">
    <label>Workspace control key<input type="password" autoComplete="off" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Enter locally configured control key"/></label>
    <button disabled={!draft||busy} onClick={()=>{setToken(draft);setDraft('');setData(null);setReceived(0);setError('')}}>Connect</button>
    {token&&<button onClick={()=>{setToken('');setData(null);setReceived(0);setMessage('')}}>Disconnect display</button>}
    <small>Key stays in page memory; never in URL or browser storage. Use HTTPS or an SSH tunnel.</small>
   </div>
-  {error&&<div role="alert" className="up-warning">{error}</div>}
-  {token&&<div className={'up-status '+(stale?'up-stale':'')} role="status">
+  {mode==='Automated Live Trading'&&error&&<div role="alert" className="up-warning">{error}</div>}
+  {token&&mode==='Automated Live Trading'&&<div className={'up-status '+(stale?'up-stale':'')} role="status">
    <strong>{stale?'DISPLAY DISCONNECTED / STALE':data?.label}</strong>
    <span>Mode: {data?.source??'Awaiting server'}</span><span>Last received: {received?new Date(received).toLocaleTimeString():'—'}</span>
    <span>Reconciled: {data?.last_reconciled_at?new Date(data.last_reconciled_at).toLocaleTimeString():'Not verified'}</span>
   </div>}
-  {data&&<>
+  {token&&mode!=='Automated Live Trading'&&<ManualTradingMode
+   key={mode} sandbox={mode==='Sandbox Trading'} clock={clock} token={token}/>}
+  {data&&mode==='Automated Live Trading'&&<>
    <div className="up-controls">
     <button disabled={!sim||busy} onClick={()=>void action('pause')}>Do not trade today — SIM</button>
     <button disabled={!canCommand||stopPending||!bridgeReady||!allocationReady||data.control?.mode==='ARMED'} onClick={()=>void action('resume')}>Start — next fresh signal — SIM</button>
@@ -168,8 +541,11 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
    <section className="up-panel" aria-label="Consolidated broker execution port"><strong>Broker execution port: {stale?'DISPLAY STALE':data.broker_execution_port?.transport_gate??'Awaiting server'}</strong>
     <p>Library version: {fmt(data.broker_execution_port?.version)}. Current execution route remains the existing simulator. Live broker routing and real funds are not connected. No production activation is available.</p>
    </section>
-   <nav className="up-tabs">{['Manual Trade Preview','Overview','Active positions','Orders & fills','Closed trades','Execution settings','Readiness & audit'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}</nav>
-   {tab==='Manual Trade Preview'&&<ManualTradePreview clock={clock} token={token}/>}
+   <nav className="up-tabs" aria-label="Automated trading functions">{['Overview','Simulator positions','Simulator orders & fills','Closed simulator trades','P&L','Execution settings','Readiness & audit'].map(t=>
+    <button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>
+   )}</nav>
+   {tab==='P&L'&&<section className="up-panel"><h2>Automated Live P&amp;L</h2>
+    <p>Unavailable while automated live execution is disabled.</p></section>}
    {tab==='Overview'&&<section className="up-panel"><h2>Account overview</h2>
     <p>Simulator controls and broker observations are separate. Broker observations cannot submit orders or update the simulator ledger.</p>
     <h3>Upstox account — read-only evidence</h3>
@@ -184,9 +560,9 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
     <dl><dt>Policy</dt><dd>{data.policy_id}</dd><dt>Version</dt><dd>{data.strategy_version}</dd><dt>Entry control</dt><dd>{data.control?.mode??'DISABLED'}</dd></dl>
     <h3>Blocked trades — hypothetical outcome</h3><p>Not implemented in this milestone. No hypothetical results are included in real P&amp;L.</p>
    </section>}
-   {tab==='Active positions'&&<section className="up-panel"><h2>Simulator positions — no live prices</h2><div className="up-scroll"><table><thead><tr><th>Instrument</th><th>Filled / remaining</th><th>Average entry</th><th>Broker discrepancy</th><th>Live P&amp;L</th><th>Action</th></tr></thead><tbody>{data.positions.map(p=><tr key={p.position_id}><td>{p.instrument}</td><td>{p.filled_quantity} / {p.remaining_quantity}</td><td>{money(p.average_entry)}</td><td>{p.reconciliation_required?'Review required; observed '+p.external_observed_quantity:'—'}</td><td>Unavailable</td><td><button disabled={!canCommand||p.reconciliation_required} onClick={()=>void action('exit',p.position_id)}>Exit — SIM</button></td></tr>)}</tbody></table></div>{!data.positions.length&&<p>No simulated positions. Real broker exposure has not been checked.</p>}</section>}
-   {tab==='Orders & fills'&&<section className="up-panel"><h2>Simulator order ledger</h2><div className="up-scroll"><table><thead><tr><th>Intent / broker ID</th><th>Instrument</th><th>Side</th><th>Quantity / filled</th><th>Status</th><th>Average</th></tr></thead><tbody>{data.orders.map(o=><tr key={o.id}><td><code>{o.id}</code><br/><code>{fmt(o.order_id)}</code></td><td>{o.instrument}</td><td>{o.side}</td><td>{o.quantity} / {o.filled}</td><td>{o.status}</td><td>{money(o.average_price)}</td></tr>)}</tbody></table></div>{!data.orders.length&&<p>No simulator orders.</p>}</section>}
-   {tab==='Closed trades'&&<section className="up-panel"><h2>Closed simulator positions</h2>{data.closed_trades.map(p=><p key={p.position_id}>{p.instrument} · {p.filled_quantity} filled · remaining {p.remaining_quantity} · simulated fills only</p>)}{!data.closed_trades.length&&<p>No reconciled closed simulator trades. Realised production P&amp;L is unavailable.</p>}</section>}
+   {tab==='Simulator positions'&&<section className="up-panel"><h2>Simulator positions — no live prices</h2><div className="up-scroll"><table><thead><tr><th>Instrument</th><th>Filled / remaining</th><th>Average entry</th><th>Broker discrepancy</th><th>Live P&amp;L</th><th>Action</th></tr></thead><tbody>{data.positions.map(p=><tr key={p.position_id}><td>{p.instrument}</td><td>{p.filled_quantity} / {p.remaining_quantity}</td><td>{money(p.average_entry)}</td><td>{p.reconciliation_required?'Review required; observed '+p.external_observed_quantity:'—'}</td><td>Unavailable</td><td><button disabled={!canCommand||p.reconciliation_required} onClick={()=>void action('exit',p.position_id)}>Exit — SIM</button></td></tr>)}</tbody></table></div>{!data.positions.length&&<p>No simulated positions. Real broker exposure has not been checked.</p>}</section>}
+      {tab==='Simulator orders & fills'&&<section className="up-panel"><h2>Simulator order ledger</h2><div className="up-scroll"><table><thead><tr><th>Intent / broker ID</th><th>Instrument</th><th>Side</th><th>Quantity / filled</th><th>Status</th><th>Average</th></tr></thead><tbody>{data.orders.map(o=><tr key={o.id}><td><code>{o.id}</code><br/><code>{fmt(o.order_id)}</code></td><td>{o.instrument}</td><td>{o.side}</td><td>{o.quantity} / {o.filled}</td><td>{o.status}</td><td>{money(o.average_price)}</td></tr>)}</tbody></table></div>{!data.orders.length&&<p>No simulator orders.</p>}</section>}
+   {tab==='Closed simulator trades'&&<section className="up-panel"><h2>Closed simulator positions</h2>{data.closed_trades.map(p=><p key={p.position_id}>{p.instrument} · {p.filled_quantity} filled · remaining {p.remaining_quantity} · simulated fills only</p>)}{!data.closed_trades.length&&<p>No reconciled closed simulator trades. Realised production P&amp;L is unavailable.</p>}</section>}
    {tab==='Execution settings'&&<section className="up-panel"><h2>Agreed initial settings — preview only</h2><dl><dt>Strike offsets</dt><dd>{data.configuration.strike_offsets.join(', ')}</dd><dt>Lots per strike</dt><dd>{data.configuration.lots_per_strike}</dd><dt>Cash cap</dt><dd>50% of available trading cash, excluding noncash collateral</dd><dt>Daily loss limit</dt><dd>UNSET</dd></dl><p>Editing and production activation are not available. Live instrument mapping and cash validation remain pending. Central simulator reservations support one instrument; multi-leg execution is unavailable.</p></section>}
    {tab==='Readiness & audit'&&<section className="up-panel"><h2>Production readiness — NOT CLEARED</h2><table><thead><tr><th>Check</th><th>Status</th></tr></thead><tbody>{data.readiness_checks.map(r=><tr key={r.check}><td>{r.check}</td><td>{r.status}</td></tr>)}</tbody></table><h3>Lifecycle events — latest 200</h3>{data.events.slice().reverse().map(e=><details key={e.sequence}><summary>#{e.sequence} · {e.type} · {e.at}</summary><pre>{JSON.stringify(e,null,2)}</pre></details>)}</section>}
   </>}
