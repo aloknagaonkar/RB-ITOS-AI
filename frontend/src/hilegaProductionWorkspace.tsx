@@ -62,7 +62,8 @@ type BuyTicket = {
 function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:string;sandbox?:boolean}){
  const title=sandbox?'Sandbox Trade Preview':'Manual Trade Preview'
  const [preview,setPreview]=useState<Preview|null>(null)
- const [failed,setFailed]=useState(false)
+ const [previewError,setPreviewError]=useState('')
+ const failed=!!previewError
  const [ticket,setTicket]=useState<BuyTicket|null>(null)
  const [buyPending,setBuyPending]=useState(false)
  const [lots,setLots]=useState(1)
@@ -95,18 +96,24 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   }
  }
  useEffect(()=>{
+  setPreview(null)
+  setPreviewError('')
+  setTicket(null)
   const controller=new AbortController()
   const stop=startLivePolling(async()=>{
+   const deadline=AbortSignal.timeout(30000)
    try{
     const response=await fetch('/api/hilega-production/manual-trade-preview',{
      headers:{Authorization:'Bearer '+token},
-     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),cache:'no-store',
+     signal:AbortSignal.any([controller.signal,deadline]),cache:'no-store',
     })
-    if(!response.ok)throw new Error('Preview unavailable')
+    if(response.status===401||response.status===403)throw new Error('Workspace access denied. Reconnect with the workspace control key.')
+    if(!response.ok)throw new Error(`Trade preview returned HTTP ${response.status}.`)
     const value=await response.json()
-    if(!controller.signal.aborted){setPreview(value);setFailed(false)}
-   }catch{
-    if(!controller.signal.aborted)setFailed(true)
+    if(!controller.signal.aborted){setPreview(value);setPreviewError('')}
+   }catch(error){
+    if(!controller.signal.aborted)setPreviewError(deadline.aborted?'Trade preview timed out. Retrying…':
+     error instanceof Error?error.message:'Trade preview unavailable. Retrying…')
    }
   },2000)
   return()=>{controller.abort();stop()}
@@ -125,10 +132,10 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
  }):'—'
  return <section className="up-panel" aria-label={title}>
   <h2>{title}</h2>
-  <p role="status"><strong>{action}</strong>
+  <p role="status"><strong>{failed?'Unavailable':preview?action:'Loading…'}</strong>
    {preview?.side&&<> · {preview.side} · Expiry {preview.expiry} · Entry signal {signalTime} IST</>}
   </p>
-  {failed?<p>Live preview feed unavailable.</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
+  {failed?<p role="alert">{previewError}</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
   {preview&&!failed&&<p>{sandbox?(orderEnabled?'Confirmed orders go to Upstox Sandbox and use no real funds.':'Sandbox Buy is unavailable. Check the sandbox token.'):(orderEnabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.')}</p>}
   {orderEnabled&&<label>Lots{' '}
    <select value={lots} disabled={buyPending||!!ticket} onChange={event=>setLots(Number(event.target.value))}>
@@ -315,7 +322,7 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
  const [tab,setTab]=useState('Overview'),[message,setMessage]=useState('')
  useEffect(()=>{const t=window.setInterval(()=>setClock(Date.now()),1000);return()=>window.clearInterval(t)},[])
  useEffect(()=>{
-  if(!token)return
+  if(!token||mode!=='Automated Live Trading')return
   let active=true;const controller=new AbortController()
   const stop=startLivePolling(async()=>{
    try{const value=await call(token,undefined,controller.signal)
@@ -324,7 +331,7 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
    }catch(e){if(active)setError((e as Error).message)}
   },2000)
   return()=>{active=false;controller.abort();stop()}
- },[token])
+ },[token,mode])
  const stale=!!error||!received||clock-received>10000
  const broker=data?.broker_observation
  const brokerFresh=!!broker&&!stale&&broker.status==='LIVE_READ_ONLY'&&Number.isFinite(Date.parse(broker.generated_at))&&clock-Date.parse(broker.generated_at)>=0&&clock-Date.parse(broker.generated_at)<=90000
@@ -358,13 +365,13 @@ export default function HilegaProductionWorkspace({onOpenStrategy}:{onOpenStrate
    {token&&<button onClick={()=>{setToken('');setData(null);setReceived(0);setMessage('')}}>Disconnect display</button>}
    <small>Key stays in page memory; never in URL or browser storage. Use HTTPS or an SSH tunnel.</small>
   </div>
-  {error&&<div role="alert" className="up-warning">{error}</div>}
+  {mode==='Automated Live Trading'&&error&&<div role="alert" className="up-warning">{error}</div>}
   {token&&mode==='Automated Live Trading'&&<div className={'up-status '+(stale?'up-stale':'')} role="status">
    <strong>{stale?'DISPLAY DISCONNECTED / STALE':data?.label}</strong>
    <span>Mode: {data?.source??'Awaiting server'}</span><span>Last received: {received?new Date(received).toLocaleTimeString():'—'}</span>
    <span>Reconciled: {data?.last_reconciled_at?new Date(data.last_reconciled_at).toLocaleTimeString():'Not verified'}</span>
   </div>}
-  {data&&mode!=='Automated Live Trading'&&<ManualTradingMode
+  {token&&mode!=='Automated Live Trading'&&<ManualTradingMode
    key={mode} sandbox={mode==='Sandbox Trading'} clock={clock} token={token}/>}
   {data&&mode==='Automated Live Trading'&&<>
    <div className="up-controls">
