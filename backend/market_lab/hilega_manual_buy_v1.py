@@ -288,3 +288,47 @@ def confirm_sandbox(ticket_id, preview_provider):
     with ledger(sandbox=True) as db:
         db.execute("UPDATE manual_buy SET state=?,order_id=? WHERE id=?", (state, order_id, ticket_id))
     return dict(status=state, order_id=order_id, fill_confirmed=False)
+
+
+def sandbox_order_report():
+    """Read sandbox orders recorded by the manual confirmation flow."""
+    from .hilega_single_order_fills_v1 import verified_snapshot
+
+    token = os.getenv("UPSTOX_SANDBOX_ACCESS_TOKEN")
+    require(token, "MANUAL_SANDBOX_UNAVAILABLE")
+    path = Path.home() / "hilega-private/manual-buy-sandbox-v1.sqlite"
+    if not path.exists():
+        return {"orders": []}
+    with ledger(sandbox=True) as db:
+        rows = db.execute("""SELECT id,state,data,order_id FROM manual_buy
+            WHERE scope='SANDBOX' AND state!='REVIEW' ORDER BY rowid DESC LIMIT 5""").fetchall()
+
+    orders = []
+    with httpx.Client(timeout=2, follow_redirects=False, trust_env=False) as client:
+        for ticket_id, state, raw, order_id in rows:
+            ticket = json.loads(raw)
+            order = ticket["order"]
+            result = dict(id=ticket_id, order_id=order_id, instrument=order["instrument_token"],
+                          strike=ticket["strike"], side=ticket["side"], expiry=ticket["expiry"],
+                          quantity=order["quantity"], submission_status=state, broker_status=None,
+                          filled_quantity=None, average_price=None)
+            if order_id:
+                try:
+                    response = client.get("https://api-sandbox.upstox.com/v2/order/details",
+                        params={"order_id": order_id}, headers={"Authorization": "Bearer " + token})
+                    response.raise_for_status()
+                    body = response.json()
+                    require(body.get("status") == "success", "SANDBOX_DETAILS_UNAVAILABLE")
+                    snapshot = verified_snapshot(dict(event_id=ticket_id, trade_id=ticket_id,
+                        broker_order_id=order_id, contract={"instrument_key": order["instrument_token"]},
+                        quantity=order["quantity"], transaction_type="BUY"), body["data"])
+                except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+                    result["verification"] = "UNAVAILABLE"
+                else:
+                    result.update(verification="VERIFIED", broker_status=snapshot["broker_status"],
+                                  filled_quantity=snapshot["filled_quantity"],
+                                  average_price=snapshot["average_price"])
+            else:
+                result["verification"] = "NO_BROKER_ORDER_ID"
+            orders.append(result)
+    return {"orders": orders}

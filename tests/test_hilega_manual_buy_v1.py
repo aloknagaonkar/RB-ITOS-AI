@@ -145,3 +145,36 @@ def test_sandbox_submit_uses_sandbox_host(monkeypatch):
         "https://api-sandbox.upstox.com/v3/order/place", json={"quantity": 65},
         headers={"Authorization": "Bearer sandbox-token", "Accept": "application/json"},
     )
+
+
+def test_sandbox_order_report_verifies_fills_and_excludes_live_tickets(pilot, monkeypatch):
+    monkeypatch.setenv("UPSTOX_SANDBOX_ACCESS_TOKEN", "sandbox-token")
+    ticket = dict(strike=25950, side="PE", expiry="2026-12-08",
+                  order=dict(quantity=65, instrument_token="NSE_FO|123"))
+    with buy.ledger(sandbox=True) as db:
+        for local_id, broker_id in (("verified", "sandbox-1"), ("mismatch", "sandbox-2")):
+            db.execute("INSERT INTO manual_buy VALUES(?,?,?,?,?,?)",
+                       (local_id, "SANDBOX", "2026-12-08", "ACKNOWLEDGED_NOT_FILLED",
+                        json.dumps(ticket), broker_id))
+    client = Mock()
+    client.__enter__ = Mock(return_value=client)
+    client.__exit__ = Mock(return_value=False)
+
+    def get(url, *, params, headers):
+        assert url == "https://api-sandbox.upstox.com/v2/order/details"
+        assert headers["Authorization"] == "Bearer sandbox-token"
+        response = Mock()
+        response.json.return_value = dict(status="success", data=dict(
+            order_id="sandbox-1", quantity=65, filled_quantity=20, average_price=101.5,
+            instrument_token="NSE_FO|123", transaction_type="BUY", status="open"))
+        return response
+
+    client.get.side_effect = get
+    monkeypatch.setattr(buy.httpx, "Client", lambda **kwargs: client)
+    report = {row["id"]: row for row in buy.sandbox_order_report()["orders"]}
+    assert set(report) == {"verified", "mismatch"}
+    assert report["verified"]["filled_quantity"] == 20
+    assert report["verified"]["average_price"] == 101.5
+    assert report["mismatch"]["verification"] == "UNAVAILABLE"
+    assert report["mismatch"]["filled_quantity"] is None
+    assert client.get.call_count == 2

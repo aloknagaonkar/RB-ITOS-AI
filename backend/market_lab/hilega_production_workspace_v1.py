@@ -230,6 +230,41 @@ def manual_sandbox_buy_confirm(command: SandboxBuyConfirmation, actor=Depends(au
     return manual_buy_call(lambda: confirm_sandbox(command.ticket_id.hex, lambda: manual_trade_preview(actor)))
 
 
+@router.get("/manual-sandbox-buy/orders")
+def manual_sandbox_buy_orders(actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import sandbox_order_report
+    return manual_buy_call(sandbox_order_report)
+
+
+class SandboxExitReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trade_id: UUID
+
+
+class SandboxExitConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_id: UUID
+    confirmation: Literal["CONFIRM_SANDBOX_SELL"]
+
+
+@router.get("/manual-sandbox-sell/trades")
+def manual_sandbox_trades(actor=Depends(authorize)):
+    from .hilega_manual_sandbox_exit_v1 import trade_report
+    return manual_buy_call(trade_report)
+
+
+@router.post("/manual-sandbox-sell/review")
+def manual_sandbox_sell_review(command: SandboxExitReview, actor=Depends(authorize)):
+    from .hilega_manual_sandbox_exit_v1 import review_exit
+    return manual_buy_call(lambda: review_exit(command.trade_id.hex))
+
+
+@router.post("/manual-sandbox-sell/confirm")
+def manual_sandbox_sell_confirm(command: SandboxExitConfirmation, actor=Depends(authorize)):
+    from .hilega_manual_sandbox_exit_v1 import confirm_exit
+    return manual_buy_call(lambda: confirm_exit(command.ticket_id.hex))
+
+
 @router.get('/execution-preparation/pricing')
 def execution_preparation_pricing(actor=Depends(authorize)):
     if mode()!='SIMULATION_ONLY':
