@@ -286,3 +286,25 @@ def test_manual_and_sandbox_entry_cutoffs(monkeypatch, hour, minute, second, liv
         else:
             with pytest.raises(buy.ManualBuyBlocked, match="OUTSIDE_MANUAL_ENTRY_WINDOW"):
                 buy.market_window(sandbox=sandbox)
+
+
+def test_preview_requests_share_journal_verification(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from market_lab import hilega_production_workspace_v1 as workspace
+    from market_lab import hilega_verified_audit_snapshot_v1 as audit
+
+    path = tmp_path / "audit.jsonl"
+    start = Barrier(4)
+    verify = Mock(return_value=[])
+    monkeypatch.setattr(workspace, "_preview_verification", None)
+    monkeypatch.setattr(audit, "verified_snapshot", verify)
+
+    def request():
+        start.wait(timeout=5)
+        return workspace._manual_preview_chain_verified(path)
+
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        results = [workers.submit(request) for _ in range(4)]
+        assert all(result.result(timeout=5) for result in results)
+    verify.assert_called_once_with(path)

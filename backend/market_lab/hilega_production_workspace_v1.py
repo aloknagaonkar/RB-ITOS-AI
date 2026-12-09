@@ -1,6 +1,7 @@
 """Authenticated simulator controls with separate opt-in GET-only broker evidence."""
 from __future__ import annotations
-from functools import lru_cache
+from threading import Lock
+from time import monotonic
 import asyncio
 import hmac
 import os
@@ -98,14 +99,27 @@ class Command(BaseModel):
     position_id:str|None=None
     confirmation:str
 
-@lru_cache(maxsize=2)
-def _manual_preview_chain_verified(path, verification_window):
+_preview_verification_lock = Lock()
+_preview_verification = None
+
+
+def _manual_preview_chain_verified(path):
     from .hilega_verified_audit_snapshot_v1 import verified_snapshot
-    try:
-        verified_snapshot(path)
-        return True
-    except (OSError, ValueError):
-        return False
+
+    global _preview_verification
+    with _preview_verification_lock:
+        started = monotonic()
+        if _preview_verification is not None:
+            cached_path, cached_started, verified = _preview_verification
+            if path == cached_path and started - cached_started < 15:
+                return verified
+        try:
+            verified_snapshot(path)
+            verified = True
+        except (OSError, ValueError):
+            verified = False
+        _preview_verification = (path, started, verified)
+        return verified
 
 
 @router.get('/manual-trade-preview')
@@ -124,7 +138,7 @@ def manual_trade_preview(actor=Depends(authorize), signal_only: bool = False):
     state = directional_status(fast=True)
     version = state.get('strategy_version')
     if (not state.get('directional_mode_active') or not version
-            or not _manual_preview_chain_verified(STEP_AUDIT_PATH, int(now.timestamp()) // 15)):
+            or not _manual_preview_chain_verified(STEP_AUDIT_PATH)):
         return wait
     trades = [row for row in trade_dashboard().get('trades', [])
               if row.get('strategy_version') == version]

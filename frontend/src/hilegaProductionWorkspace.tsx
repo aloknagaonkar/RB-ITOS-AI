@@ -155,7 +155,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
    try{
     const response=await fetch('/api/hilega-production/manual-trade-preview?signal_only=true',{
      headers:{Authorization:'Bearer '+token},
-     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]),cache:'no-store',
+     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)]),cache:'no-store',
     })
     if(!response.ok)return
     const value:Preview=await response.json()
