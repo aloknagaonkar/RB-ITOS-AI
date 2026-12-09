@@ -27,6 +27,7 @@ async function call(token:string,body?:any,signal?:AbortSignal){
 }
 type PreviewRow = {
  offset:number
+ instrument_key?:string|null
  strike:number
  signal_premium:number|null
  ltp:number|null
@@ -47,6 +48,40 @@ type Preview = {
  rows:PreviewRow[]
 }
 
+const quoteFields = ['ltp','bid','ask','points'] as const
+type QuoteField = typeof quoteFields[number]
+type DisplayQuote = {value:number;at:string}
+type PreviewDisplay = {
+ preview:Preview
+ ladder:PreviewRow[]
+ quotes:Record<string,Partial<Record<QuoteField,DisplayQuote>>>
+}
+const strikeKey=(row:PreviewRow)=>row.instrument_key??String(row.strike)
+
+function updatePreviewDisplay(previous:PreviewDisplay|null, preview:Preview):PreviewDisplay {
+ const sameSignal=previous!==null&&!!preview.signal_at&&!!preview.side&&
+  previous.preview.signal_at===preview.signal_at&&previous.preview.side===preview.side&&
+  previous.preview.expiry===preview.expiry
+ const ladder=preview.rows.length||!sameSignal?preview.rows:previous.ladder
+ const quotes:PreviewDisplay['quotes']={}
+ for(const row of ladder){
+  const key=strikeKey(row)
+  const fields={...(sameSignal?previous.quotes[key]:undefined)}
+  const at=preview.rows.length?row.quote_at:null
+  if(at&&Number.isFinite(Date.parse(at))){
+   for(const field of quoteFields){
+    const value=row[field]
+    const prior=fields[field]
+    if(typeof value==='number'&&Number.isFinite(value)&&(!prior||Date.parse(at)>=Date.parse(prior.at))){
+     fields[field]={value,at}
+    }
+   }
+  }
+  quotes[key]=fields
+ }
+ return {preview,ladder,quotes}
+}
+
 type BuyTicket = {
  environment:"LIVE"|"SANDBOX"
  id:string
@@ -61,7 +96,8 @@ type BuyTicket = {
 
 function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:string;sandbox?:boolean}){
  const title=sandbox?'Sandbox Trade Preview':'Manual Trade Preview'
- const [preview,setPreview]=useState<Preview|null>(null)
+ const [display,setDisplay]=useState<PreviewDisplay|null>(null)
+ const preview=display?.preview??null
  const [previewError,setPreviewError]=useState('')
  const failed=!!previewError
  const [ticket,setTicket]=useState<BuyTicket|null>(null)
@@ -96,7 +132,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   }
  }
  useEffect(()=>{
-  setPreview(null)
+  setDisplay(null)
   setPreviewError('')
   setTicket(null)
   const controller=new AbortController()
@@ -109,8 +145,8 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
     })
     if(response.status===401||response.status===403)throw new Error('Workspace access denied. Reconnect with the workspace control key.')
     if(!response.ok)throw new Error(`Trade preview returned HTTP ${response.status}.`)
-    const value=await response.json()
-    if(!controller.signal.aborted){setPreview(value);setPreviewError('')}
+    const value:Preview=await response.json()
+    if(!controller.signal.aborted){setDisplay(previous=>updatePreviewDisplay(previous,value));setPreviewError('')}
    }catch(error){
     if(!controller.signal.aborted)setPreviewError(deadline.aborted?'Trade preview timed out. Retrying…':
      error instanceof Error?error.message:'Trade preview unavailable. Retrying…')
@@ -135,7 +171,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   <p role="status"><strong>{failed?'Unavailable':preview?action:'Loading…'}</strong>
    {preview?.side&&<> · {preview.side} · Expiry {preview.expiry} · Entry signal {signalTime} IST</>}
   </p>
-  {failed?<p role="alert">{previewError}</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!preview.rows.length&&<p>Strike ladder unavailable.</p>}
+  {failed?<p role="alert">{previewError}</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!display?.ladder.length&&<p>Strike ladder unavailable.</p>}
   {preview&&!failed&&<p>{sandbox?(orderEnabled?'Confirmed orders go to Upstox Sandbox and use no real funds.':'Sandbox Buy is unavailable. Check the sandbox token.'):(orderEnabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.')}</p>}
   {orderEnabled&&<label>Lots{' '}
    <select value={lots} disabled={buyPending||!!ticket} onChange={event=>setLots(Number(event.target.value))}>
@@ -151,19 +187,35 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
     onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:ticket.environment==='SANDBOX'?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'})}>{ticket.environment==='SANDBOX'?'Confirm Sandbox Buy':'Confirm Live Buy'}</button>
    <button disabled={buyPending} onClick={()=>setTicket(null)}>Cancel review</button>
   </section>}
-  {!!preview?.rows.length&&<div className="up-scroll"><table><thead><tr>
-   <th>Strike</th><th>Signal premium</th><th>Live LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>{orderEnabled&&<th>Order</th>}
-  </tr></thead><tbody>{preview.rows.map(row=>{
-   const live=fresh(row)
-   const points=live?row.points:null
-   return <tr key={row.offset}>
+  {!!display?.ladder.length&&preview&&<div className="up-scroll"><table><thead><tr>
+   <th>Strike</th><th>Signal premium</th><th>LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>{orderEnabled&&<th>Order</th>}
+  </tr></thead><tbody>{display.ladder.map(row=>{
+   const key=strikeKey(row)
+   const current=preview.rows.find(candidate=>strikeKey(candidate)===key)
+   const live=!!current&&fresh(current)
+   const quotes=display.quotes[key]??{}
+   const savedTimes=quoteFields.flatMap(field=>quotes[field]?[Date.parse(quotes[field].at)]:[])
+   const lastAt=savedTimes.length?new Date(Math.max(...savedTimes)).toISOString():null
+   const retained=quoteFields.some(field=>quotes[field]&&(!live||current?.[field]==null||
+    quotes[field]?.at!==current.quote_at))
+   const displayValue=(field:QuoteField)=>{
+    const quote=quotes[field]
+    if(!quote)return 'Unavailable'
+    const stale=!live||current?.[field]==null||quote.at!==current.quote_at
+    const value=field==='points'?`${quote.value>0?'+':''}${quote.value.toFixed(2)}`:money(quote.value)
+    return <span title={stale?`Last received ${new Date(quote.at).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})} IST`:undefined}>
+     {value}{stale&&<small> · Last</small>}
+    </span>
+   }
+   return <tr key={key}>
     <td>{row.strike} {preview.side} {row.offset===0&&<strong>ATM</strong>}</td>
-    <td>{money(row.signal_premium)}</td><td>{money(live?row.ltp:null)}</td>
-    <td>{money(live?row.bid:null)}</td><td>{money(live?row.ask:null)}</td>
-    <td>{points==null?'Unavailable':`${points>0?'+':''}${points.toFixed(2)}`}</td>
-    <td>{live?`${(age(row.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
+    <td>{money(row.signal_premium)}</td><td>{displayValue('ltp')}</td>
+    <td>{displayValue('bid')}</td><td>{displayValue('ask')}</td>
+    <td>{displayValue('points')}</td>
+    <td>{retained&&lastAt?`Last received · ${Math.max(0,age(lastAt)/1000).toFixed(1)}s old`:
+     live?`${(age(current.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
     {orderEnabled&&<td><button
-     disabled={buyPending||!!ticket||!live||!row.ask||!action?.startsWith('BUY ')}
+     disabled={buyPending||!!ticket||!live||!current?.ask||!action?.startsWith('BUY ')}
      onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset,lots})}>
       {sandbox?'Review Sandbox Buy':'Review Live Buy'}
     </button></td>}
