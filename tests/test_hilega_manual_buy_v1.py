@@ -262,3 +262,19 @@ def test_ladder_shares_checks_and_confirms_only_clicked_strike(pilot, monkeypatc
     with pytest.raises(buy.ManualBuyBlocked, match="MANUAL_BUY_ALREADY_ATTEMPTED"):
         buy.confirm(result["rows"]["0"]["ticket"]["id"], lambda: preview, lambda: None)
     assert send.call_count == 1
+
+
+@pytest.mark.parametrize("hour,minute,second,live_open,sandbox_open", [
+    (14, 54, 59, True, True),
+    (14, 55, 0, True, False),
+    (15, 29, 59, True, False),
+    (15, 30, 0, False, False),
+])
+def test_manual_and_sandbox_entry_cutoffs(monkeypatch, hour, minute, second, live_open, sandbox_open):
+    monkeypatch.setattr(buy, "now", lambda: datetime(2026, 12, 9, hour, minute, second, tzinfo=buy.IST))
+    for sandbox, is_open in ((False, live_open), (True, sandbox_open)):
+        if is_open:
+            assert buy.market_window(sandbox=sandbox) == "2026-12-09"
+        else:
+            with pytest.raises(buy.ManualBuyBlocked, match="OUTSIDE_MANUAL_ENTRY_WINDOW"):
+                buy.market_window(sandbox=sandbox)

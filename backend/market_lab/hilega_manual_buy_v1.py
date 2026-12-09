@@ -109,9 +109,10 @@ def ledger(*, sandbox=False):
         db.close()
 
 
-def market_window():
+def market_window(*, sandbox=False):
     local = now().astimezone(IST)
-    require(local.weekday() < 5 and time(9, 15) <= local.time() < time(14, 55),
+    cutoff = time(14, 55) if sandbox else time(15, 30)
+    require(local.weekday() < 5 and time(9, 15) <= local.time() < cutoff,
             "OUTSIDE_MANUAL_ENTRY_WINDOW")
     return local.date().isoformat()
 
@@ -196,7 +197,7 @@ def review(preview, signal_at, offset, lots=1, *, sandbox=False):
     else:
         token, pin, cap, fee = settings()
         scope = pin["scope"]
-    session = market_window()
+    session = market_window(sandbox=sandbox)
     row = eligible(preview, signal_at, offset, sandbox=sandbox)
     expiry = date.fromisoformat(preview["expiry"])
     contracts = load_contracts(token, expiry)
@@ -338,7 +339,7 @@ def confirm_sandbox(ticket_id, preview_provider):
         if state != "REVIEW":
             return dict(status=state, order_id=order_id, fill_confirmed=False)
         ticket = json.loads(data)
-        require(session == market_window()
+        require(session == market_window(sandbox=True)
                 and 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
                 "ORDER_REVIEW_EXPIRED")
     order = ticket["order"]
@@ -351,7 +352,7 @@ def confirm_sandbox(ticket_id, preview_provider):
         state, order_id = db.execute("SELECT state,order_id FROM manual_buy WHERE id=?", (ticket_id,)).fetchone()
         if state != "REVIEW":
             return dict(status=state, order_id=order_id, fill_confirmed=False)
-        require(session == market_window()
+        require(session == market_window(sandbox=True)
                 and 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
                 "ORDER_REVIEW_EXPIRED")
         prior = db.execute("""SELECT 1 FROM manual_buy
