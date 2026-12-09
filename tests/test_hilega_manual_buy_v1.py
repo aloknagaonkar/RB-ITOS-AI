@@ -178,3 +178,44 @@ def test_sandbox_order_report_verifies_fills_and_excludes_live_tickets(pilot, mo
     assert report["mismatch"]["verification"] == "UNAVAILABLE"
     assert report["mismatch"]["filled_quantity"] is None
     assert client.get.call_count == 2
+
+
+def test_older_active_entry_is_manual_only_and_still_needs_fresh_quote(pilot):
+    from datetime import timedelta
+
+    _, preview = pilot
+    preview["signal_at"] = (buy.now() - timedelta(minutes=37)).isoformat()
+    preview["sandbox_action"] = "WAIT"
+    assert buy.eligible(preview, preview["signal_at"], 0) == preview["rows"][0]
+    with pytest.raises(buy.ManualBuyBlocked, match="FRESH_BUY_SIGNAL_REQUIRED"):
+        buy.eligible(preview, preview["signal_at"], 0, sandbox=True)
+    preview["rows"][0]["quote_at"] = (buy.now() - timedelta(seconds=11)).isoformat()
+    with pytest.raises(buy.ManualBuyBlocked, match="FRESH_LIMIT_QUOTE_REQUIRED"):
+        buy.eligible(preview, preview["signal_at"], 0)
+
+
+def test_preview_keeps_active_manual_entry_after_sandbox_window(monkeypatch):
+    from datetime import timedelta
+    from market_lab import hilega_directional_live_shadow_ui_v1 as signals
+    from market_lab import hilega_manual_trade_preview_v1 as preview
+    from market_lab import hilega_production_workspace_v1 as workspace
+
+    signal_at = (datetime.now(timezone.utc) - timedelta(minutes=37)).isoformat()
+    payload = dict(strategy_id="strategy", strategy_version="version", decision_timestamp=signal_at,
+                   accepted_events=["ENTRY_BEARISH_ROUTE_B_STRUCTURAL"])
+    trade = dict(signal_boundary=signal_at, status="ACTIVE", option_side="PE", expiry="2026-12-09")
+    monkeypatch.setattr(workspace, "mode", lambda: "SIMULATION_ONLY")
+    monkeypatch.setattr(workspace, "_manual_preview_chain_verified", lambda *_: True)
+    monkeypatch.setattr(signals, "status", lambda **_: dict(strategy_version="version",
+        active_strategy_id="strategy", directional_mode_active=True, latest_accepted_record={"payload": payload}))
+    monkeypatch.setattr(signals, "trade_dashboard", lambda: {"trades": []})
+    monkeypatch.setattr(preview, "select_trade", lambda *_: trade)
+    monkeypatch.setattr(buy, "enabled", lambda: True)
+    monkeypatch.delenv("UPSTOX_ACCESS_TOKEN", raising=False)
+
+    result = workspace.manual_trade_preview("test")
+    assert result["action"] == "BUY PE"
+    assert result["sandbox_action"] == "WAIT"
+    assert result["rows"] == []
+    trade["status"] = "CLOSED"
+    assert workspace.manual_trade_preview("test")["action"] == "WAIT"

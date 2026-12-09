@@ -116,7 +116,7 @@ def manual_trade_preview(actor=Depends(authorize)):
     from .hilega_manual_buy_v1 import enabled as manual_buy_enabled, sandbox_enabled
 
     now = datetime.now(timezone.utc)
-    wait = dict(action='WAIT', side=None, rows=[], execution_enabled=False)
+    wait = dict(action='WAIT', sandbox_action='WAIT', side=None, rows=[], execution_enabled=False)
     if mode() != 'SIMULATION_ONLY':
         return wait
     wait['manual_buy_enabled'] = manual_buy_enabled()
@@ -140,22 +140,23 @@ def manual_trade_preview(actor=Depends(authorize)):
     signal = timestamp(payload.get('decision_timestamp'))
     events = payload.get('accepted_events') or []
     atm = next((row for row in rows if row['offset'] == 0), {})
-    action = 'WAIT'
+    action = sandbox_action = 'WAIT'
     if (signal and payload.get('reconstructed') is not True
             and payload.get('strategy_version') == version
             and payload.get('strategy_id') == state.get('active_strategy_id')):
         age = (datetime.now(timezone.utc) - signal).total_seconds()
-        if 0 <= age <= 120:
-            exit_time = timestamp(trade.get('pending_exit_boundary'))
-            if exit_time is None:
-                exit_time = next((timestamp(leg.get('exit_timestamp')) for leg in trade.get('legs', [])
-                                  if leg.get('relation_to_atm') == 0), None)
-            if signal == exit_time and atm.get('bid') and any('EXIT' in event for event in events):
-                action = 'SELL TO CLOSE'
-            elif (signal == timestamp(trade['signal_boundary']) and trade['status'] == 'ACTIVE'
-                  and atm.get('ask') and any(event.startswith('ENTRY_') for event in events)):
-                action = 'BUY ' + trade['option_side']
-    return dict(wait, action=action, side=trade['option_side'], expiry=trade['expiry'],
+        exit_time = timestamp(trade.get('pending_exit_boundary'))
+        if exit_time is None:
+            exit_time = next((timestamp(leg.get('exit_timestamp')) for leg in trade.get('legs', [])
+                              if leg.get('relation_to_atm') == 0), None)
+        if 0 <= age <= 120 and signal == exit_time and atm.get('bid') and any('EXIT' in event for event in events):
+            action = sandbox_action = 'SELL TO CLOSE'
+        elif (age >= 0 and signal == timestamp(trade['signal_boundary']) and trade['status'] == 'ACTIVE'
+              and any(event.startswith('ENTRY_') for event in events)):
+            action = 'BUY ' + trade['option_side']
+            if age <= 120 and atm.get('ask'):
+                sandbox_action = action
+    return dict(wait, action=action, sandbox_action=sandbox_action, side=trade['option_side'], expiry=trade['expiry'],
                 strategy_version=version, signal_at=trade['signal_boundary'],
                 action_at=signal.isoformat() if signal else None,
                 rows=rows)

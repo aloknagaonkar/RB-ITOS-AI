@@ -116,13 +116,15 @@ def market_window():
     return local.date().isoformat()
 
 
-def eligible(quote, signal_at, offset):
+def eligible(quote, signal_at, offset, *, sandbox=False):
     instant = now()
     signal = timestamp(quote.get("signal_at"))
+    action = quote.get("sandbox_action", quote.get("action")) if sandbox else quote.get("action")
     require(quote.get("signal_at") == signal_at and signal is not None
-            and 0 <= (instant - signal).total_seconds() <= 120
+            and signal.astimezone(IST).date() == instant.astimezone(IST).date()
+            and signal <= instant and (not sandbox or (instant - signal).total_seconds() <= 120)
             and quote.get("side") in {"CE", "PE"}
-            and quote.get("action") == "BUY " + quote["side"], "FRESH_BUY_SIGNAL_REQUIRED")
+            and action == "BUY " + quote["side"], "FRESH_BUY_SIGNAL_REQUIRED")
     row = next((row for row in quote.get("rows", []) if row.get("offset") == offset), {})
     stamp = timestamp(row.get("quote_at"))
     require(row.get("instrument_key") and row.get("ask") and stamp
@@ -140,7 +142,7 @@ def review(preview, signal_at, offset, lots=1, *, sandbox=False):
         token, pin, cap, fee = settings()
         scope = pin["scope"]
     session = market_window()
-    row = eligible(preview, signal_at, offset)
+    row = eligible(preview, signal_at, offset, sandbox=sandbox)
     expiry = date.fromisoformat(preview["expiry"])
     with httpx.Client(timeout=4, trust_env=False) as client:
         source = UpstoxLiveShadowSourcesV1(token, client=client)
@@ -161,7 +163,7 @@ def review(preview, signal_at, offset, lots=1, *, sandbox=False):
                   normalized_tick_rupees=normalized_tick(contract, profile=PROFILE))["body"]
     debit = Decimal(str(order["price"])) * order["quantity"] + fee
     require(cap is None or debit <= cap, "MANUAL_DEBIT_CAP_EXCEEDED")
-    eligible(preview, signal_at, offset)
+    eligible(preview, signal_at, offset, sandbox=sandbox)
     ticket = dict(environment="SANDBOX" if sandbox else "LIVE", id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"], lots=lots,
                   side=preview["side"], expiry=expiry.isoformat(), reviewed_at=now().isoformat(),
                   estimated_debit=str(debit), fee_buffer=str(fee), order=order)
@@ -265,7 +267,7 @@ def confirm_sandbox(ticket_id, preview_provider):
                 and 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
                 "ORDER_REVIEW_EXPIRED")
     order = ticket["order"]
-    quote = eligible(preview_provider(), ticket["signal_at"], ticket["offset"])
+    quote = eligible(preview_provider(), ticket["signal_at"], ticket["offset"], sandbox=True)
     require(quote["instrument_key"] == order["instrument_token"]
             and Decimal(str(quote["ask"])) == Decimal(str(order["price"])),
             "QUOTE_CHANGED_REVIEW_AGAIN")

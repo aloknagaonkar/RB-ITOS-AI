@@ -37,6 +37,7 @@ type PreviewRow = {
 }
 type Preview = {
  action:string
+ sandbox_action?:string
  side:'CE'|'PE'|null
  expiry?:string
  signal_at?:string
@@ -116,7 +117,9 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
  const fresh=(row:PreviewRow)=>!failed&&age(row.quote_at)>=0&&age(row.quote_at)<=10000
  const atm=preview?.rows.find(row=>row.offset===0)
  const actionAge=age(preview?.action_at)
- const action=atm&&fresh(atm)&&actionAge>=0&&actionAge<=120000?preview?.action:'WAIT'
+ const candidate=sandbox?(preview?.sandbox_action??preview?.action):preview?.action
+ const liveBuy=!sandbox&&candidate?.startsWith('BUY ')
+ const action=!failed&&actionAge>=0&&(liveBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
  const signalTime=preview?.signal_at?new Date(preview.signal_at).toLocaleTimeString('en-IN',{
   timeZone:'Asia/Kolkata',hour12:false,
  }):'—'
