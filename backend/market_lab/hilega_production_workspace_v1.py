@@ -198,6 +198,19 @@ def manual_buy_call(operation):
         raise HTTPException(503, "MANUAL_BUY_CHECK_UNAVAILABLE") from None
 
 
+class ManualBuyLadderReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    signal_at: str = Field(max_length=64)
+    lots: int = Field(default=1, ge=1, le=2, strict=True)
+
+
+@router.post("/manual-buy/review-ladder")
+def manual_buy_review_ladder(command: ManualBuyLadderReview, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import review_live_ladder
+    return manual_buy_call(lambda: review_live_ladder(
+        lambda: manual_trade_preview(actor), command.signal_at, command.lots, require_manual_workspace))
+
+
 @router.post("/manual-buy/review")
 def manual_buy_review(command: ManualBuyReview, actor=Depends(authorize)):
     from .hilega_manual_buy_v1 import review

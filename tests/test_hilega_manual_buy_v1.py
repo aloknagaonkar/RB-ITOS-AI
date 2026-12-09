@@ -226,3 +226,39 @@ def test_preview_keeps_active_manual_entry_after_sandbox_window(monkeypatch):
     assert result["rows"] == []
     trade["status"] = "CLOSED"
     assert workspace.manual_trade_preview("test")["action"] == "WAIT"
+
+
+def test_ladder_shares_checks_and_confirms_only_clicked_strike(pilot, monkeypatch):
+    send, preview = pilot
+    option = dict(instrument_type="PE", expiry="2026-12-08", underlying_key="NSE_INDEX|Nifty 50",
+                  segment="NSE_FO", exchange="NSE", tick_size=5, lot_size=65,
+                  minimum_lot=65, freeze_quantity=1800)
+    preview["expiry"] = option["expiry"]
+    base = preview["rows"][0]
+    preview["rows"] = [
+        dict(base, offset=offset, strike=25950 + 50 * offset, ask=price, instrument_key=f"NSE_FO|{123+offset}")
+        for offset, price in enumerate((100.0, 110.0, 200.0))
+    ]
+    contracts = Mock(return_value=[
+        dict(option, instrument_key=row["instrument_key"], strike_price=row["strike"])
+        for row in preview["rows"]
+    ])
+    cash = Mock(return_value=Decimal(10000))
+    monkeypatch.setattr(buy, "load_contracts", contracts)
+    monkeypatch.setattr(buy, "account_cash_cap", cash)
+
+    result = buy.review_live_ladder(lambda: preview, preview["signal_at"], 1, lambda: None)
+    assert result["rows"]["2"]["blocker"] == "MANUAL_DEBIT_CAP_EXCEEDED"
+    assert result["rows"]["-1"]["blocker"] == "FRESH_LIMIT_QUOTE_REQUIRED"
+    assert result["rows"]["0"]["ticket"]["preflight"]["ready"]
+    contracts.assert_called_once()
+    cash.assert_called_once()
+    send.assert_not_called()
+
+    selected = result["rows"]["1"]["ticket"]
+    assert buy.confirm(selected["id"], lambda: preview, lambda: None)["order_id"] == "test-order-1"
+    send.assert_called_once_with("test-token", selected["order"])
+    assert selected["order"]["instrument_token"] == "NSE_FO|124"
+    with pytest.raises(buy.ManualBuyBlocked, match="MANUAL_BUY_ALREADY_ATTEMPTED"):
+        buy.confirm(result["rows"]["0"]["ticket"]["id"], lambda: preview, lambda: None)
+    assert send.call_count == 1

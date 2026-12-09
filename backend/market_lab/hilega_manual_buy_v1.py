@@ -132,7 +132,7 @@ def eligible(quote, signal_at, offset, *, sandbox=False):
     return row
 
 
-def require_account_ready(token, pin, debit, cap):
+def account_cash_cap(token, pin):
     read = Client(token)
     snapshot = capture(read, pin)
     require(snapshot.get("status") == "READ_ONLY_CAPTURED"
@@ -142,8 +142,11 @@ def require_account_ready(token, pin, debit, cap):
     funds = sanitize(read.get("funds"), "funds")
     require(funds["status"] == "PASS", "CURRENT_CASH_UNAVAILABLE")
     matches(read.get("profile"), pin)
-    require(debit <= cap and debit <= Decimal(funds["half_cash_preview"]),
-            "CURRENT_CASH_CAP_EXCEEDED")
+    return Decimal(funds["half_cash_preview"])
+
+
+def require_account_ready(token, pin, debit, cap):
+    require(debit <= cap and debit <= account_cash_cap(token, pin), "CURRENT_CASH_CAP_EXCEEDED")
 
 
 def require_no_prior_live_buy(db, scope, session):
@@ -154,21 +157,13 @@ def require_no_prior_live_buy(db, scope, session):
     require(prior is None, "MANUAL_BUY_ALREADY_ATTEMPTED_OR_RECONCILIATION_REQUIRED")
 
 
-def review(preview, signal_at, offset, lots=1, *, sandbox=False):
-    require(type(lots) is int and 1 <= lots <= 2, "MANUAL_BUY_LOTS_OUT_OF_RANGE")
-    if sandbox:
-        require(sandbox_enabled(), "MANUAL_SANDBOX_UNAVAILABLE")
-        token = os.environ["UPSTOX_ACCESS_TOKEN"]
-        scope, cap, fee = "SANDBOX", None, Decimal(0)
-    else:
-        token, pin, cap, fee = settings()
-        scope = pin["scope"]
-    session = market_window()
-    row = eligible(preview, signal_at, offset, sandbox=sandbox)
-    expiry = date.fromisoformat(preview["expiry"])
+def load_contracts(token, expiry):
     with httpx.Client(timeout=4, trust_env=False) as client:
         source = UpstoxLiveShadowSourcesV1(token, client=client)
-        contracts = source.option_contracts("NSE_INDEX|Nifty 50", expiry)
+        return source.option_contracts("NSE_INDEX|Nifty 50", expiry)
+
+
+def prepare_ticket(preview, signal_at, offset, lots, sandbox, fee, cap, row, expiry, contracts):
     matches_contract = [c for c in contracts if c.get("instrument_key") == row["instrument_key"]
                         and c.get("instrument_type") == preview["side"]
                         and c.get("expiry") == expiry.isoformat()
@@ -189,6 +184,25 @@ def review(preview, signal_at, offset, lots=1, *, sandbox=False):
     ticket = dict(environment="SANDBOX" if sandbox else "LIVE", id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"], lots=lots,
                   side=preview["side"], expiry=expiry.isoformat(), reviewed_at=now().isoformat(),
                   estimated_debit=str(debit), fee_buffer=str(fee), order=order)
+    return ticket
+
+
+def review(preview, signal_at, offset, lots=1, *, sandbox=False):
+    require(type(lots) is int and 1 <= lots <= 2, "MANUAL_BUY_LOTS_OUT_OF_RANGE")
+    if sandbox:
+        require(sandbox_enabled(), "MANUAL_SANDBOX_UNAVAILABLE")
+        token = os.environ["UPSTOX_ACCESS_TOKEN"]
+        scope, cap, fee = "SANDBOX", None, Decimal(0)
+    else:
+        token, pin, cap, fee = settings()
+        scope = pin["scope"]
+    session = market_window()
+    row = eligible(preview, signal_at, offset, sandbox=sandbox)
+    expiry = date.fromisoformat(preview["expiry"])
+    contracts = load_contracts(token, expiry)
+    ticket = prepare_ticket(preview, signal_at, offset, lots, sandbox, fee, cap, row, expiry, contracts)
+    order_id = ticket["id"]
+    debit = Decimal(ticket["estimated_debit"])
     if not sandbox:
         try:
             with ledger() as db:
@@ -202,6 +216,49 @@ def review(preview, signal_at, offset, lots=1, *, sandbox=False):
         db.execute("INSERT INTO manual_buy VALUES(?,?,?,?,?,NULL)",
                    (order_id, scope, session, "REVIEW", json.dumps(ticket)))
     return ticket
+
+
+def review_live_ladder(preview_provider, signal_at, lots, workspace_guard):
+    require(type(lots) is int and 1 <= lots <= 2, "MANUAL_BUY_LOTS_OUT_OF_RANGE")
+    token, pin, cap, fee = settings()
+    session = market_window()
+    workspace_guard()
+    with ledger() as db:
+        require_no_prior_live_buy(db, pin["scope"], session)
+    cash_cap = account_cash_cap(token, pin)
+    preview = preview_provider()
+    require(preview.get("signal_at") == signal_at and preview.get("action") in ("BUY CE", "BUY PE"),
+            "FRESH_BUY_SIGNAL_REQUIRED")
+    expiry = date.fromisoformat(preview["expiry"])
+    contracts = load_contracts(token, expiry)
+    results = {}
+    tickets = []
+    for offset in range(-5, 6):
+        try:
+            row = eligible(preview, signal_at, offset)
+            ticket = prepare_ticket(preview, signal_at, offset, lots, False, fee, cap,
+                                    row, expiry, contracts)
+            require(Decimal(ticket["estimated_debit"]) <= cash_cap, "CURRENT_CASH_CAP_EXCEEDED")
+        except ManualBuyBlocked as exc:
+            results[str(offset)] = dict(ticket=None, blocker=str(exc))
+        except (ValueError, TypeError, KeyError):
+            results[str(offset)] = dict(ticket=None, blocker="CONTRACT_REVIEW_UNAVAILABLE")
+        else:
+            ticket["preflight"] = dict(ready=True, blocker=None)
+            tickets.append(ticket)
+            results[str(offset)] = dict(ticket=ticket, blocker=None)
+
+    workspace_guard()
+    require(session == market_window(), "OUTSIDE_MANUAL_ENTRY_WINDOW")
+    require(settings() == (token, pin, cap, fee), "MANUAL_BUY_SETTINGS_CHANGED")
+    with ledger() as db:
+        db.execute("BEGIN IMMEDIATE")
+        require_no_prior_live_buy(db, pin["scope"], session)
+        db.executemany("INSERT INTO manual_buy VALUES(?,?,?,?,?,NULL)",
+                       [(ticket["id"], pin["scope"], session, "REVIEW", json.dumps(ticket))
+                        for ticket in tickets])
+        db.commit()
+    return {"signal_at": signal_at, "lots": lots, "rows": results}
 
 
 def num_strike(value):
