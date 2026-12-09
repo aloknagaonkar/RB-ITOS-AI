@@ -132,6 +132,28 @@ def eligible(quote, signal_at, offset, *, sandbox=False):
     return row
 
 
+def require_account_ready(token, pin, debit, cap):
+    read = Client(token)
+    snapshot = capture(read, pin)
+    require(snapshot.get("status") == "READ_ONLY_CAPTURED"
+            and not snapshot.get("diagnostics", {}).get("issues")
+            and all(o["status"] in {"FILLED", "CANCELLED", "REJECTED"} for o in snapshot["orders"])
+            and all(p["quantity"] == 0 for p in snapshot["positions"]), "ACCOUNT_NOT_VERIFIED_FLAT")
+    funds = sanitize(read.get("funds"), "funds")
+    require(funds["status"] == "PASS", "CURRENT_CASH_UNAVAILABLE")
+    matches(read.get("profile"), pin)
+    require(debit <= cap and debit <= Decimal(funds["half_cash_preview"]),
+            "CURRENT_CASH_CAP_EXCEEDED")
+
+
+def require_no_prior_live_buy(db, scope, session):
+    prior = db.execute("""SELECT 1 FROM manual_buy WHERE scope=? AND
+            (state IN ('SUBMITTING', 'UNKNOWN_REQUIRES_RECONCILIATION') OR
+             (session=? AND state='ACKNOWLEDGED_NOT_FILLED')) LIMIT 1""",
+                       (scope, session)).fetchone()
+    require(prior is None, "MANUAL_BUY_ALREADY_ATTEMPTED_OR_RECONCILIATION_REQUIRED")
+
+
 def review(preview, signal_at, offset, lots=1, *, sandbox=False):
     require(type(lots) is int and 1 <= lots <= 2, "MANUAL_BUY_LOTS_OUT_OF_RANGE")
     if sandbox:
@@ -167,6 +189,15 @@ def review(preview, signal_at, offset, lots=1, *, sandbox=False):
     ticket = dict(environment="SANDBOX" if sandbox else "LIVE", id=order_id, signal_at=signal_at, offset=offset, strike=row["strike"], lots=lots,
                   side=preview["side"], expiry=expiry.isoformat(), reviewed_at=now().isoformat(),
                   estimated_debit=str(debit), fee_buffer=str(fee), order=order)
+    if not sandbox:
+        try:
+            with ledger() as db:
+                require_no_prior_live_buy(db, scope, session)
+            require_account_ready(token, pin, debit, cap)
+        except ManualBuyBlocked as exc:
+            return dict(ticket, preflight=dict(ready=False, blocker=str(exc)))
+        ticket["reviewed_at"] = now().isoformat()
+        ticket["preflight"] = dict(ready=True, blocker=None)
     with ledger(sandbox=sandbox) as db:
         db.execute("INSERT INTO manual_buy VALUES(?,?,?,?,?,NULL)",
                    (order_id, scope, session, "REVIEW", json.dumps(ticket)))
@@ -208,18 +239,9 @@ def confirm(ticket_id, preview_provider, workspace_guard):
             "ORDER_REVIEW_EXPIRED")
     workspace_guard()
     order = ticket["order"]
-    read = Client(token)
-    snapshot = capture(read, pin)
-    require(snapshot.get("status") == "READ_ONLY_CAPTURED"
-            and not snapshot.get("diagnostics", {}).get("issues")
-            and all(o["status"] in {"FILLED", "CANCELLED", "REJECTED"} for o in snapshot["orders"])
-            and all(p["quantity"] == 0 for p in snapshot["positions"]), "ACCOUNT_NOT_VERIFIED_FLAT")
-    funds = sanitize(read.get("funds"), "funds")
-    require(funds["status"] == "PASS", "CURRENT_CASH_UNAVAILABLE")
-    matches(read.get("profile"), pin)
     debit = Decimal(str(order["price"])) * order["quantity"] + fee
-    require(str(debit) == ticket["estimated_debit"] and debit <= cap
-            and debit <= Decimal(funds["half_cash_preview"]), "CURRENT_CASH_CAP_EXCEEDED")
+    require(str(debit) == ticket["estimated_debit"], "CURRENT_CASH_CAP_EXCEEDED")
+    require_account_ready(token, pin, debit, cap)
     quote = eligible(preview_provider(), ticket["signal_at"], ticket["offset"])
     require(quote["instrument_key"] == order["instrument_token"]
             and Decimal(str(quote["ask"])) == Decimal(str(order["price"])),
@@ -234,11 +256,7 @@ def confirm(ticket_id, preview_provider, workspace_guard):
         current = db.execute("SELECT state,order_id FROM manual_buy WHERE id=?", (ticket_id,)).fetchone()
         if current[0] != "REVIEW":
             return dict(status=current[0], order_id=current[1], fill_confirmed=False)
-        prior = db.execute("""SELECT 1 FROM manual_buy WHERE scope=? AND
-            (state IN ('SUBMITTING', 'UNKNOWN_REQUIRES_RECONCILIATION') OR
-             (session=? AND state='ACKNOWLEDGED_NOT_FILLED')) LIMIT 1""",
-                           (pin["scope"], session)).fetchone()
-        require(prior is None, "MANUAL_BUY_ALREADY_ATTEMPTED_OR_RECONCILIATION_REQUIRED")
+        require_no_prior_live_buy(db, pin["scope"], session)
         require(session == market_window() and
                 0 <= (now() - timestamp(ticket["reviewed_at"])).total_seconds() <= 45,
                 "ORDER_REVIEW_EXPIRED")

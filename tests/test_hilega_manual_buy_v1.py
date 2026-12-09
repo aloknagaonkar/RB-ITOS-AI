@@ -80,14 +80,21 @@ def test_review_binds_exact_contract_and_does_not_submit(pilot, monkeypatch, lot
     preview["expiry"] = contract["expiry"]
     preview["rows"][0]["strike"] = 25950
     monkeypatch.setattr(buy, "settings", lambda: ("test-token", {"scope": "test"}, Decimal(15000), Decimal(20)))
+    monkeypatch.setattr(buy, "sanitize", lambda *_: dict(status="PASS", half_cash_preview="15000"))
     args = () if lots is None else (lots,)
     ticket = buy.review(preview, preview["signal_at"], 0, *args)
     assert (ticket["strike"], ticket["side"], ticket["order"]["instrument_token"]) == (25950, "PE", "NSE_FO|123")
+    assert ticket["preflight"]["ready"] is True
     assert ticket["lots"] == (lots or 1)
     assert ticket["order"]["quantity"] == 65 * (lots or 1)
     assert Decimal(ticket["estimated_debit"]) == 6500 * (lots or 1) + 20
     assert ticket["order"]["order_type"] == "LIMIT"
     assert ticket["order"]["price"] == 100
+    monkeypatch.setattr(buy, "sanitize", lambda *_: dict(status="PASS", half_cash_preview="1"))
+    blocked = buy.review(preview, preview["signal_at"], 0, *args)
+    assert blocked["preflight"] == {"ready": False, "blocker": "CURRENT_CASH_CAP_EXCEEDED"}
+    with buy.ledger() as db:
+        assert db.execute("SELECT id FROM manual_buy WHERE id=?", (blocked["id"],)).fetchone() is None
     send.assert_not_called()
 
 

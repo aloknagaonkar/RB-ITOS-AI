@@ -91,7 +91,10 @@ type BuyTicket = {
  lots:number
  reviewed_at:string
  estimated_debit:string
- order:{quantity:number;price:number}
+ signal_at:string
+ offset:number
+ preflight?:{ready:boolean;blocker:string|null}
+ order:{quantity:number;price:number;instrument_token:string}
 }
 
 function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:string;sandbox?:boolean}){
@@ -163,6 +166,17 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
  const candidate=sandbox?(preview?.sandbox_action??preview?.action):preview?.action
  const liveBuy=!sandbox&&candidate?.startsWith('BUY ')
  const action=!failed&&actionAge>=0&&(liveBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
+ const reviewQuote=ticket&&preview?.rows.find(row=>row.offset===ticket.offset&&row.instrument_key===ticket.order.instrument_token)
+ const reviewAge=age(ticket?.reviewed_at)
+ const reviewBlocker=!ticket||sandbox?null:
+  !ticket.preflight?.ready?(ticket.preflight?.blocker?.replaceAll('_',' ')??'Server preflight required'):
+  !orderEnabled?'Manual Buy is disabled':
+  reviewAge<0||reviewAge>45000?'Review expired. Review the order again.':
+  failed||!action?.startsWith('BUY ')||preview?.signal_at!==ticket.signal_at?'Active Buy signal unavailable':
+  !reviewQuote||!fresh(reviewQuote)||!reviewQuote.ask?'Waiting for a fresh ask on the selected contract':
+  reviewQuote.ask!==ticket.order.price?'Ask changed. Review the new price.':null
+ const confirmReady=!!ticket&&!buyPending&&(!sandbox?reviewBlocker===null:
+  reviewAge<=45000&&!failed&&!!action?.startsWith('BUY '))
  const signalTime=preview?.signal_at?new Date(preview.signal_at).toLocaleTimeString('en-IN',{
   timeZone:'Asia/Kolkata',hour12:false,
  }):'—'
@@ -183,7 +197,9 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   {ticket&&<section className="up-panel" aria-label="Review buy order">
    <h3>{ticket.environment==='SANDBOX'?'Confirm Sandbox Buy':'Confirm Live Buy'}</h3>
    <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · {ticket.lots} {ticket.lots===1?'lot':'lots'} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · {ticket.environment==='SANDBOX'?'Simulated premium':'Estimated debit with fee buffer'} ₹{ticket.estimated_debit}</p>
-   <button disabled={buyPending||age(ticket.reviewed_at)>45000||failed||!action?.startsWith('BUY ')}
+   {!sandbox&&<p role="status">{buyPending?'Checking with server…':reviewBlocker??
+    'Ready to confirm · account, funds, order history and quote checks passed.'}</p>}
+   <button className={!sandbox&&confirmReady?'up-confirm-ready':undefined} disabled={!confirmReady}
     onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:ticket.environment==='SANDBOX'?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'})}>{ticket.environment==='SANDBOX'?'Confirm Sandbox Buy':'Confirm Live Buy'}</button>
    <button disabled={buyPending} onClick={()=>setTicket(null)}>Cancel review</button>
   </section>}
