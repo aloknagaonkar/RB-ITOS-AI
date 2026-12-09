@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {startLivePolling} from './hilegaLivePolling'
 import './hilegaProductionWorkspace.css'
 
@@ -107,6 +107,10 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
  const [buyPending,setBuyPending]=useState(false)
  const [lots,setLots]=useState(1)
  const [buyMessage,setBuyMessage]=useState('')
+ const [selected,setSelected]=useState<{key:string;signal:string}|null>(null)
+ const [checking,setChecking]=useState(false)
+ const [autoError,setAutoError]=useState('')
+ const liveCandidate=useRef<{signal_at:string;offset:number;lots:number;ask:number}|null>(null)
  async function manualBuy(step:'review'|'confirm', body:object){
   setBuyPending(true)
   setBuyMessage('')
@@ -138,6 +142,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   setDisplay(null)
   setPreviewError('')
   setTicket(null)
+  setSelected(null)
   const controller=new AbortController()
   const stop=startLivePolling(async()=>{
    const deadline=AbortSignal.timeout(30000)
@@ -166,16 +171,65 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
  const candidate=sandbox?(preview?.sandbox_action??preview?.action):preview?.action
  const liveBuy=!sandbox&&candidate?.startsWith('BUY ')
  const action=!failed&&actionAge>=0&&(liveBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
- const reviewQuote=ticket&&preview?.rows.find(row=>row.offset===ticket.offset&&row.instrument_key===ticket.order.instrument_token)
- const reviewAge=age(ticket?.reviewed_at)
- const reviewBlocker=!ticket||sandbox?null:
-  !ticket.preflight?.ready?(ticket.preflight?.blocker?.replaceAll('_',' ')??'Server preflight required'):
+ const selection=selected?.signal===preview?.signal_at?selected:null
+ const selectedRow=selection?preview?.rows.find(row=>strikeKey(row)===selection.key):undefined
+ const shouldCheck=!sandbox&&!!orderEnabled&&!buyPending&&!!action?.startsWith('BUY ')
+ const selectedSignal=selection?.signal
+ const selectedKey=selection?.key
+ useEffect(()=>{
+  liveCandidate.current=shouldCheck&&selectedSignal&&selectedRow?.ask&&fresh(selectedRow)?
+   {signal_at:selectedSignal,offset:selectedRow.offset,lots,ask:selectedRow.ask}:null
+ })
+ useEffect(()=>{
+  setChecking(false)
+  setAutoError('')
+  if(sandbox||!selectedSignal||!selectedKey||buyPending)return
+  const controller=new AbortController()
+  let reviewed:{ask:number;until:number}|null=null
+  const stop=startLivePolling(async()=>{
+   const request=liveCandidate.current
+   if(!request||controller.signal.aborted||
+    (reviewed?.ask===request.ask&&reviewed.until>Date.now()))return
+   setChecking(true)
+   setAutoError('')
+   try{
+    const response=await fetch('/api/hilega-production/manual-buy/review',{
+     method:'POST',
+     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]),
+     body:JSON.stringify({signal_at:request.signal_at,offset:request.offset,lots:request.lots}),
+    })
+    const result=await response.json()
+    if(controller.signal.aborted)return
+    if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail.replaceAll('_',' '):'Order check unavailable.')
+    if(result.environment!=='LIVE'||result.signal_at!==request.signal_at||
+     result.offset!==request.offset||result.lots!==request.lots)throw new Error('Unexpected order review.')
+    setTicket(result)
+    reviewed={ask:result.order.price,until:result.preflight?.ready?Date.parse(result.reviewed_at)+40000:Date.now()+15000}
+   }catch(error){
+    if(!controller.signal.aborted){
+     setTicket(null)
+     setAutoError(error instanceof Error?error.message:'Order check unavailable.')
+     reviewed={ask:request.ask,until:Date.now()+15000}
+    }
+   }finally{
+    if(!controller.signal.aborted)setChecking(false)
+   }
+  },5000)
+  return()=>{controller.abort();stop()}
+ },[sandbox,selectedSignal,selectedKey,lots,token,buyPending])
+ const reviewedTicket=sandbox?ticket:ticket&&selection&&ticket.signal_at===selection.signal&&
+  selectedKey===ticket.order.instrument_token&&ticket.lots===lots?ticket:null
+ const reviewQuote=reviewedTicket&&preview?.rows.find(row=>row.offset===reviewedTicket.offset&&row.instrument_key===reviewedTicket.order.instrument_token)
+ const reviewAge=age(reviewedTicket?.reviewed_at)
+ const reviewBlocker=!reviewedTicket||sandbox?null:
+  !reviewedTicket.preflight?.ready?(reviewedTicket.preflight?.blocker?.replaceAll('_',' ')??'Server preflight required'):
   !orderEnabled?'Manual Buy is disabled':
-  reviewAge<0||reviewAge>45000?'Review expired. Review the order again.':
-  failed||!action?.startsWith('BUY ')||preview?.signal_at!==ticket.signal_at?'Active Buy signal unavailable':
+  reviewAge<0||reviewAge>45000?'Review expired. Checking again when a fresh ask is available.':
+  failed||!action?.startsWith('BUY ')||preview?.signal_at!==reviewedTicket.signal_at?'Active Buy signal unavailable':
   !reviewQuote||!fresh(reviewQuote)||!reviewQuote.ask?'Waiting for a fresh ask on the selected contract':
-  reviewQuote.ask!==ticket.order.price?'Ask changed. Review the new price.':null
- const confirmReady=!!ticket&&!buyPending&&(!sandbox?reviewBlocker===null:
+  reviewQuote.ask!==reviewedTicket.order.price?'Ask changed. Checking the new price.':null
+ const confirmReady=!!reviewedTicket&&!buyPending&&(!sandbox?reviewBlocker===null:
   reviewAge<=45000&&!failed&&!!action?.startsWith('BUY '))
  const signalTime=preview?.signal_at?new Date(preview.signal_at).toLocaleTimeString('en-IN',{
   timeZone:'Asia/Kolkata',hour12:false,
@@ -188,20 +242,26 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
   {failed?<p role="alert">{previewError}</p>:!preview?<p>Loading Hilega signals…</p>:!preview.side?<p>No confirmed entry this session.</p>:!display?.ladder.length&&<p>Strike ladder unavailable.</p>}
   {preview&&!failed&&<p>{sandbox?(orderEnabled?'Confirmed orders go to Upstox Sandbox and use no real funds.':'Sandbox Buy is unavailable. Check the sandbox token.'):(orderEnabled?'Manual Buy submits one live intraday limit order after confirmation.':'Manual Buy is disabled.')}</p>}
   {orderEnabled&&<label>Lots{' '}
-   <select value={lots} disabled={buyPending||!!ticket} onChange={event=>setLots(Number(event.target.value))}>
+   <select value={lots} disabled={buyPending||(sandbox&&!!ticket)} onChange={event=>setLots(Number(event.target.value))}>
     <option value={1}>1</option>
     <option value={2}>2</option>
    </select>
   </label>}
   {buyMessage&&<p role="status">{buyMessage}</p>}
-  {ticket&&<section className="up-panel" aria-label="Review buy order">
-   <h3>{ticket.environment==='SANDBOX'?'Confirm Sandbox Buy':'Confirm Live Buy'}</h3>
-   <p>{ticket.strike} {ticket.side} · Expiry {ticket.expiry} · {ticket.lots} {ticket.lots===1?'lot':'lots'} · Quantity {ticket.order.quantity} · Limit {money(ticket.order.price)} · {ticket.environment==='SANDBOX'?'Simulated premium':'Estimated debit with fee buffer'} ₹{ticket.estimated_debit}</p>
-   {!sandbox&&<p role="status">{buyPending?'Checking with server…':reviewBlocker??
-    'Ready to confirm · account, funds, order history and quote checks passed.'}</p>}
+  {(sandbox?!!reviewedTicket:!!selection)&&<section className="up-panel" aria-label="Buy order details">
+   <h3>{sandbox?'Confirm Sandbox Buy':'Confirm Live Buy'}</h3>
+   {reviewedTicket?<p>{reviewedTicket.strike} {reviewedTicket.side} · Expiry {reviewedTicket.expiry} · {reviewedTicket.lots} {reviewedTicket.lots===1?'lot':'lots'} · Quantity {reviewedTicket.order.quantity} · Limit {money(reviewedTicket.order.price)} · {sandbox?'Simulated premium':'Estimated debit with fee buffer'} ₹{reviewedTicket.estimated_debit}</p>:
+    selectedRow&&<p>{selectedRow.strike} {preview?.side} · {lots} {lots===1?'lot':'lots'}</p>}
+   {!sandbox&&<p role="status">{buyPending?'Submitting…':checking&&!confirmReady?'Checking with server…':
+    autoError||(reviewedTicket?(reviewBlocker??'Ready to confirm · account, funds, order history and quote checks passed.'):
+     'Waiting for an active Buy signal and fresh ask.')}</p>}
    <button className={!sandbox&&confirmReady?'up-confirm-ready':undefined} disabled={!confirmReady}
-    onClick={()=>void manualBuy('confirm',{ticket_id:ticket.id,confirmation:ticket.environment==='SANDBOX'?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'})}>{ticket.environment==='SANDBOX'?'Confirm Sandbox Buy':'Confirm Live Buy'}</button>
-   <button disabled={buyPending} onClick={()=>setTicket(null)}>Cancel review</button>
+    onClick={()=>{
+     if(!reviewedTicket||!confirmReady)return
+     if(!sandbox)setSelected(null)
+     void manualBuy('confirm',{ticket_id:reviewedTicket.id,confirmation:sandbox?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'})
+    }}>{sandbox?'Confirm Sandbox Buy':'Confirm Live Buy'}</button>
+   <button disabled={buyPending} onClick={()=>{setTicket(null);setSelected(null)}}>{sandbox?'Cancel review':'Clear selection'}</button>
   </section>}
   {!!display?.ladder.length&&preview&&<div className="up-scroll"><table><thead><tr>
    <th>Strike</th><th>Signal premium</th><th>LTP</th><th>Bid</th><th>Ask</th><th>Points since signal</th><th>Quote freshness</th>{orderEnabled&&<th>Order</th>}
@@ -230,11 +290,18 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
     <td>{displayValue('points')}</td>
     <td>{retained&&lastAt?`Last received · ${Math.max(0,age(lastAt)/1000).toFixed(1)}s old`:
      live?`${(age(current.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
-    {orderEnabled&&<td><button
+    {orderEnabled&&<td>{sandbox?<button
      disabled={buyPending||!!ticket||!live||!current?.ask||!action?.startsWith('BUY ')}
      onClick={()=>void manualBuy('review',{signal_at:preview.signal_at,offset:row.offset,lots})}>
-      {sandbox?'Review Sandbox Buy':'Review Live Buy'}
-    </button></td>}
+      Review Sandbox Buy
+    </button>:<button aria-pressed={selection?.key===key}
+     disabled={buyPending||!preview.signal_at||!row.instrument_key}
+     onClick={()=>{
+      if(!preview.signal_at||selection?.key===key)return
+      setTicket(null)
+      setBuyMessage('')
+      setSelected({key,signal:preview.signal_at})
+     }}>{selection?.key===key?'Selected':'Select strike'}</button>}</td>}
    </tr>
   })}</tbody></table></div>}
  </section>
