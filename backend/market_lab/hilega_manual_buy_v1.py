@@ -123,7 +123,7 @@ def eligible(quote, signal_at, offset, *, sandbox=False):
     action = quote.get("sandbox_action", quote.get("action")) if sandbox else quote.get("action")
     require(quote.get("signal_at") == signal_at and signal is not None
             and signal.astimezone(IST).date() == instant.astimezone(IST).date()
-            and signal <= instant and (not sandbox or (instant - signal).total_seconds() <= 120)
+            and signal <= instant
             and quote.get("side") in {"CE", "PE"}
             and action == "BUY " + quote["side"], "FRESH_BUY_SIGNAL_REQUIRED")
     row = next((row for row in quote.get("rows", []) if row.get("offset") == offset), {})

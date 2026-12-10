@@ -187,21 +187,20 @@ def test_sandbox_order_report_verifies_fills_and_excludes_live_tickets(pilot, mo
     assert client.get.call_count == 2
 
 
-def test_older_active_entry_is_manual_only_and_still_needs_fresh_quote(pilot):
+def test_older_active_entry_still_needs_fresh_quote_in_both_modes(pilot):
     from datetime import timedelta
 
     _, preview = pilot
     preview["signal_at"] = (buy.now() - timedelta(minutes=37)).isoformat()
-    preview["sandbox_action"] = "WAIT"
+    preview["sandbox_action"] = preview["action"]
     assert buy.eligible(preview, preview["signal_at"], 0) == preview["rows"][0]
-    with pytest.raises(buy.ManualBuyBlocked, match="FRESH_BUY_SIGNAL_REQUIRED"):
-        buy.eligible(preview, preview["signal_at"], 0, sandbox=True)
+    assert buy.eligible(preview, preview["signal_at"], 0, sandbox=True) == preview["rows"][0]
     preview["rows"][0]["quote_at"] = (buy.now() - timedelta(seconds=11)).isoformat()
     with pytest.raises(buy.ManualBuyBlocked, match="FRESH_LIMIT_QUOTE_REQUIRED"):
-        buy.eligible(preview, preview["signal_at"], 0)
+        buy.eligible(preview, preview["signal_at"], 0, sandbox=True)
 
 
-def test_preview_keeps_active_manual_entry_after_sandbox_window(monkeypatch):
+def test_preview_keeps_active_entry_in_both_modes(monkeypatch):
     from datetime import timedelta
     from market_lab import hilega_directional_live_shadow_ui_v1 as signals
     from market_lab import hilega_manual_trade_preview_v1 as preview
@@ -222,7 +221,7 @@ def test_preview_keeps_active_manual_entry_after_sandbox_window(monkeypatch):
 
     result = workspace.manual_trade_preview("test")
     assert result["action"] == "BUY PE"
-    assert result["sandbox_action"] == "WAIT"
+    assert result["sandbox_action"] == "BUY PE"
     assert result["rows"] == []
     monkeypatch.setenv("UPSTOX_ACCESS_TOKEN", "test-token")
     ladder = Mock(side_effect=AssertionError("signal-only preview must skip broker quotes"))
@@ -233,7 +232,8 @@ def test_preview_keeps_active_manual_entry_after_sandbox_window(monkeypatch):
     ladder.assert_not_called()
     monkeypatch.delenv("UPSTOX_ACCESS_TOKEN")
     trade["status"] = "CLOSED"
-    assert workspace.manual_trade_preview("test")["action"] == "WAIT"
+    closed = workspace.manual_trade_preview("test")
+    assert closed["action"] == closed["sandbox_action"] == "WAIT"
 
 
 def test_ladder_shares_checks_and_confirms_only_clicked_strike(pilot, monkeypatch):

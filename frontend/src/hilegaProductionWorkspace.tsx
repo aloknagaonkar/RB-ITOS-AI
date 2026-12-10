@@ -197,8 +197,8 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
  const atm=preview?.rows.find(row=>row.offset===0)
  const actionAge=age(preview?.action_at)
  const candidate=sandbox?(preview?.sandbox_action??preview?.action):preview?.action
- const liveBuy=!sandbox&&candidate?.startsWith('BUY ')
- const action=!failed&&actionAge>=0&&(liveBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
+ const activeBuy=candidate?.startsWith('BUY ')
+ const action=!failed&&actionAge>=0&&(activeBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
  const signalAt=preview?.signalOnly?undefined:preview?.signal_at
  useEffect(()=>{
   canPreflight.current=!sandbox&&!!orderEnabled&&!failed&&!!action?.startsWith('BUY ')&&
