@@ -220,15 +220,26 @@ def review(preview, signal_at, offset, lots=1, *, sandbox=False):
 
 
 def review_live_ladder(preview_provider, signal_at, lots, workspace_guard):
+    return review_ladder(preview_provider, signal_at, lots, workspace_guard)
+
+
+def review_ladder(preview_provider, signal_at, lots, workspace_guard=None, *, sandbox=False):
     require(type(lots) is int and 1 <= lots <= 2, "MANUAL_BUY_LOTS_OUT_OF_RANGE")
-    token, pin, cap, fee = settings()
-    session = market_window()
-    workspace_guard()
-    with ledger() as db:
-        require_no_prior_live_buy(db, pin["scope"], session)
-    cash_cap = account_cash_cap(token, pin)
+    session = market_window(sandbox=sandbox)
+    if sandbox:
+        require(sandbox_enabled(), "MANUAL_SANDBOX_UNAVAILABLE")
+        token = os.environ["UPSTOX_ACCESS_TOKEN"]
+        scope, cap, fee, cash_cap = "SANDBOX", None, Decimal(0), None
+    else:
+        token, pin, cap, fee = settings()
+        scope = pin["scope"]
+        workspace_guard()
+        with ledger() as db:
+            require_no_prior_live_buy(db, scope, session)
+        cash_cap = account_cash_cap(token, pin)
     preview = preview_provider()
-    require(preview.get("signal_at") == signal_at and preview.get("action") in ("BUY CE", "BUY PE"),
+    action = preview.get("sandbox_action", preview.get("action")) if sandbox else preview.get("action")
+    require(preview.get("signal_at") == signal_at and action in ("BUY CE", "BUY PE"),
             "FRESH_BUY_SIGNAL_REQUIRED")
     expiry = date.fromisoformat(preview["expiry"])
     contracts = load_contracts(token, expiry)
@@ -236,10 +247,10 @@ def review_live_ladder(preview_provider, signal_at, lots, workspace_guard):
     tickets = []
     for offset in range(-5, 6):
         try:
-            row = eligible(preview, signal_at, offset)
-            ticket = prepare_ticket(preview, signal_at, offset, lots, False, fee, cap,
+            row = eligible(preview, signal_at, offset, sandbox=sandbox)
+            ticket = prepare_ticket(preview, signal_at, offset, lots, sandbox, fee, cap,
                                     row, expiry, contracts)
-            require(Decimal(ticket["estimated_debit"]) <= cash_cap, "CURRENT_CASH_CAP_EXCEEDED")
+            require(cash_cap is None or Decimal(ticket["estimated_debit"]) <= cash_cap, "CURRENT_CASH_CAP_EXCEEDED")
         except ManualBuyBlocked as exc:
             results[str(offset)] = dict(ticket=None, blocker=str(exc))
         except (ValueError, TypeError, KeyError):
@@ -249,14 +260,20 @@ def review_live_ladder(preview_provider, signal_at, lots, workspace_guard):
             tickets.append(ticket)
             results[str(offset)] = dict(ticket=ticket, blocker=None)
 
-    workspace_guard()
-    require(session == market_window(), "OUTSIDE_MANUAL_ENTRY_WINDOW")
-    require(settings() == (token, pin, cap, fee), "MANUAL_BUY_SETTINGS_CHANGED")
-    with ledger() as db:
+    require(session == market_window(sandbox=sandbox), "OUTSIDE_MANUAL_ENTRY_WINDOW")
+    if not sandbox:
+        workspace_guard()
+        require(settings() == (token, pin, cap, fee), "MANUAL_BUY_SETTINGS_CHANGED")
+    with ledger(sandbox=sandbox) as db:
         db.execute("BEGIN IMMEDIATE")
-        require_no_prior_live_buy(db, pin["scope"], session)
+        if sandbox:
+            prior = db.execute("""SELECT 1 FROM manual_buy
+                WHERE state IN ('SUBMITTING', 'UNKNOWN_REQUIRES_RECONCILIATION') LIMIT 1""").fetchone()
+            require(prior is None, "MANUAL_SANDBOX_RECONCILIATION_REQUIRED")
+        else:
+            require_no_prior_live_buy(db, scope, session)
         db.executemany("INSERT INTO manual_buy VALUES(?,?,?,?,?,NULL)",
-                       [(ticket["id"], pin["scope"], session, "REVIEW", json.dumps(ticket))
+                       [(ticket["id"], scope, session, "REVIEW", json.dumps(ticket))
                         for ticket in tickets])
         db.commit()
     return {"signal_at": signal_at, "lots": lots, "rows": results}

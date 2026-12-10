@@ -243,6 +243,13 @@ class SandboxBuyConfirmation(BaseModel):
     confirmation: Literal["CONFIRM_SANDBOX_BUY"]
 
 
+@router.post("/manual-sandbox-buy/review-ladder")
+def manual_sandbox_buy_review_ladder(command: ManualBuyLadderReview, actor=Depends(authorize)):
+    from .hilega_manual_buy_v1 import review_ladder
+    return manual_buy_call(lambda: review_ladder(
+        lambda: manual_trade_preview(actor), command.signal_at, command.lots, sandbox=True))
+
+
 @router.post("/manual-sandbox-buy/review")
 def manual_sandbox_buy_review(command: ManualBuyReview, actor=Depends(authorize)):
     from .hilega_manual_buy_v1 import review
