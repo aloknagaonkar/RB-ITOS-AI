@@ -1,0 +1,110 @@
+diff --git a/frontend/src/hilegaProductionWorkspace.tsx b/frontend/src/hilegaProductionWorkspace.tsx
+index f24a087..38be2c9 100644
+--- a/frontend/src/hilegaProductionWorkspace.tsx
++++ b/frontend/src/hilegaProductionWorkspace.tsx
+@@ -108,6 +108,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+  const [buyPending,setBuyPending]=useState(false)
+  const [lots,setLots]=useState(1)
+  const [buyMessage,setBuyMessage]=useState('')
++ const [sandboxFeedbackKey,setSandboxFeedbackKey]=useState<string|null>(null)
+  const [checking,setChecking]=useState(false)
+  const [autoError,setAutoError]=useState('')
+  const [ladderReview,setLadderReview]=useState<{
+@@ -115,15 +116,42 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+  }|null>(null)
+  const canPreflight=useRef(false)
+  const submitting=useRef(false)
+- async function confirmBuy(body:object){
++ async function confirmBuy(body:object, selected?:{instrumentKey:string;offset:number;signalAt:string;lots:number}){
+   if(submitting.current)return
+   submitting.current=true
+   setBuyPending(true)
+-  setBuyMessage('')
++  setSandboxFeedbackKey(selected?.instrumentKey??null)
++  setBuyMessage(selected?'Preparing Sandbox order…':'')
+   try{
++   if(selected){
++    const reviewDeadline=AbortSignal.timeout(55000)
++    const reviewed=await fetch('/api/hilega-production/manual-sandbox-buy/review',{
++     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
++     signal:reviewDeadline,
++     body:JSON.stringify({signal_at:selected.signalAt,offset:selected.offset,lots:selected.lots}),
++    }).then(async response=>({
++     ok:response.ok,status:response.status,result:await response.json().catch(()=>null),
++    })).catch(()=>null)
++    if(!reviewed?.ok){
++     const detail=reviewed?.result?.detail
++     const reason=reviewDeadline.aborted?'Sandbox preparation timed out':
++      typeof detail==='string'?detail.replaceAll('_',' '):
++      reviewed?`Sandbox preparation returned HTTP ${reviewed.status}`:'Sandbox preparation request failed'
++     setBuyMessage(reason+'. No order was submitted.')
++     return
++    }
++    const ticket:BuyTicket|null=reviewed.result
++    if(!ticket||ticket.environment!=='SANDBOX'||ticket.lots!==selected.lots||
++       ticket.signal_at!==selected.signalAt||ticket.order?.instrument_token!==selected.instrumentKey){
++     setBuyMessage('Selected Sandbox contract did not match. No order was submitted.')
++     return
++    }
++    body={ticket_id:ticket.id,confirmation:'CONFIRM_SANDBOX_BUY'}
++    setBuyMessage('Submitting Sandbox order…')
++   }
+    const response=await fetch('/api/hilega-production/'+(sandbox?'manual-sandbox-buy':'manual-buy')+'/confirm',{
+     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+-    body:JSON.stringify(body),
++    body:JSON.stringify(body),signal:AbortSignal.timeout(sandbox?55000:20000),
+    })
+    const result=await response.json()
+    if(!response.ok){
+@@ -203,7 +231,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+   setLadderReview(null)
+   setChecking(false)
+   setAutoError('')
+-  if(!signalAt||!orderEnabled||buyPending)return
++  if(sandbox||!signalAt||!orderEnabled||buyPending)return
+   const controller=new AbortController()
+   const stop=startLivePolling(async()=>{
+    if(!canPreflight.current||submitting.current||controller.signal.aborted)return
+@@ -250,7 +278,7 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+     <option value={2}>2</option>
+    </select>
+   </label>}
+-  {buyMessage&&<p role="status">{buyMessage}</p>}
++  <p role="status" aria-live="polite">{buyMessage}</p>
+   {orderEnabled&&autoError&&<p role="status">{autoError}</p>}
+   {!!display?.ladder.length&&preview&&<div className="up-scroll"><table><thead><tr>
+    <th>Strike</th><th>Signal premium</th><th>LTP</th><th>Est. premium ({lots} {lots===1?'lot':'lots'}, excl. fees)</th><th>Points since signal</th><th>Quote freshness</th>{orderEnabled&&<th>Order</th>}
+@@ -272,6 +300,8 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+      {value}{stale&&<small> · Last</small>}
+     </span>
+    }
++   const sandboxReady=!!signalAt&&!!row.instrument_key&&live&&!!current?.ask&&
++    !!action?.startsWith('BUY ')&&!buyPending
+    const result=ladderReview?.signal_at===signalAt&&ladderReview?.lots===lots?ladderReview?.rows[row.offset]:undefined
+    const order=result?.ticket
+    const orderAge=age(order?.reviewed_at)
+@@ -289,11 +319,23 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+     <td>{retained&&lastAt?`Last received · ${Math.max(0,age(lastAt)/1000).toFixed(1)}s old`:
+      live?`${(age(current.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
+     {orderEnabled&&<td>
++     {sandbox?<><button type="button" className="up-confirm-ready"
++      style={{opacity:1}} disabled={!sandboxReady}
++      aria-label={`Sandbox Buy ${row.strike} ${preview.side}`}
++      onClick={()=>{
++       if(!sandboxReady||!signalAt||!row.instrument_key)return
++       void confirmBuy({}, {instrumentKey:row.instrument_key,offset:row.offset,signalAt,lots})
++      }}>{buyPending&&sandboxFeedbackKey===row.instrument_key?'Buying…':'Sandbox Buy'}</button>
++      {sandboxFeedbackKey===row.instrument_key&&buyMessage&&<div>{buyMessage}</div>}
++      {!sandboxReady&&!buyPending&&<div>{
++       !action?.startsWith('BUY ') ? 'Waiting for a Buy signal' :
++       !live||!current?.ask ? 'Waiting for a fresh quote' : 'Contract unavailable'
++      }</div>}</>:<>
+      {order&&<div>{order.lots} {order.lots===1?'lot':'lots'} · Qty {order.order.quantity} · Limit {money(order.order.price)} · Est. debit {money(order.estimated_debit)}</div>}
+      <button className={ready?'up-confirm-ready':undefined} disabled={!ready}
+       aria-label={`Confirm ${sandbox?'Sandbox':'Live'} Buy ${row.strike} ${preview.side}`}
+       onClick={()=>{if(ready&&order)void confirmBuy({ticket_id:order.id,confirmation:sandbox?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'})}}>Confirm {sandbox?'Sandbox':'Live'} Buy</button>
+-     <div>{blocker}</div>
++     <div>{blocker}</div></>}
+     </td>}
+    </tr>
+   })}</tbody></table></div>}
