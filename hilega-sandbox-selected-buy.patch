@@ -1,0 +1,118 @@
+diff --git a/frontend/src/hilegaProductionWorkspace.tsx b/frontend/src/hilegaProductionWorkspace.tsx
+index f24a087..aa77126 100644
+--- a/frontend/src/hilegaProductionWorkspace.tsx
++++ b/frontend/src/hilegaProductionWorkspace.tsx
+@@ -109,6 +109,10 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+  const [lots,setLots]=useState(1)
+  const [buyMessage,setBuyMessage]=useState('')
+  const [checking,setChecking]=useState(false)
++ const [sandboxSelection,setSandboxSelection]=useState<{
++  instrumentKey:string;signalAt:string;lots:number;nonce:number
++ }|null>(null)
++ const sandboxReviewSequence=useRef(0)
+  const [autoError,setAutoError]=useState('')
+  const [ladderReview,setLadderReview]=useState<{
+   signal_at:string;lots:number;rows:Record<string,{ticket:BuyTicket|null;blocker:string|null}>
+@@ -138,12 +142,14 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+    setBuyMessage('Submission outcome unresolved. Check the order book for the selected environment before trying again.')
+   }finally{
+    setLadderReview(null)
++   setSandboxSelection(null)
+    submitting.current=false
+    setBuyPending(false)
+   }
+  }
+  useEffect(()=>{
+   setDisplay(null)
++  setSandboxSelection(null)
+   setPreviewError('')
+   setLadderReview(null)
+   const controller=new AbortController()
+@@ -195,6 +201,8 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+  const activeBuy=candidate?.startsWith('BUY ')
+  const action=!failed&&actionAge>=0&&(activeBuy||(atm&&fresh(atm)&&actionAge<=120000))?candidate:'WAIT'
+  const signalAt=preview?.signalOnly?undefined:preview?.signal_at
++ const selectedSandboxKey=sandboxSelection?.signalAt===signalAt&&sandboxSelection?.lots===lots
++  ?sandboxSelection?.instrumentKey:undefined
+  useEffect(()=>{
+   canPreflight.current=!!orderEnabled&&!failed&&!!action?.startsWith('BUY ')&&
+    !!preview?.rows.some(row=>row.ask&&fresh(row))
+@@ -203,10 +211,10 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+   setLadderReview(null)
+   setChecking(false)
+   setAutoError('')
+-  if(!signalAt||!orderEnabled||buyPending)return
++  if(!signalAt||!orderEnabled||buyPending||(sandbox&&!selectedSandboxKey))return
+   const controller=new AbortController()
+-  const stop=startLivePolling(async()=>{
+-   if(!canPreflight.current||submitting.current||controller.signal.aborted)return
++  const review=async()=>{
++   if((!sandbox&&!canPreflight.current)||submitting.current||controller.signal.aborted)return
+    setChecking(true)
+    const deadline=AbortSignal.timeout(30000)
+    try{
+@@ -217,7 +225,8 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+      body:JSON.stringify({signal_at:signalAt,lots}),
+     })
+     const result=await response.json()
+-    if(controller.signal.aborted||submitting.current)return
++    if(controller.signal.aborted||submitting.current||
++      (sandbox&&sandboxReviewSequence.current!==sandboxSelection?.nonce))return
+     if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail.replaceAll('_',' '):'Order checks unavailable.')
+     if(result.signal_at!==signalAt||result.lots!==lots)throw new Error('Unexpected order checks.')
+     setLadderReview(result)
+@@ -231,9 +240,14 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+    }finally{
+     if(!controller.signal.aborted)setChecking(false)
+    }
+-  },8000)
++  }
++  if(sandbox){
++   void review()
++   return()=>controller.abort()
++  }
++  const stop=startLivePolling(review,8000)
+   return()=>{controller.abort();stop()}
+- },[sandbox,signalAt,orderEnabled,lots,token,buyPending])
++ },[sandbox,signalAt,orderEnabled,lots,token,buyPending,selectedSandboxKey,sandboxSelection?.nonce])
+  const signalTime=preview?.signal_at?new Date(preview.signal_at).toLocaleTimeString('en-IN',{
+   timeZone:'Asia/Kolkata',hour12:false,
+  }):'—'
+@@ -272,11 +286,13 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+      {value}{stale&&<small> · Last</small>}
+     </span>
+    }
+-   const result=ladderReview?.signal_at===signalAt&&ladderReview?.lots===lots?ladderReview?.rows[row.offset]:undefined
++   const selected=!!row.instrument_key&&selectedSandboxKey===row.instrument_key
++   const result=(!sandbox||selected)&&ladderReview?.signal_at===signalAt&&ladderReview?.lots===lots?ladderReview?.rows[row.offset]:undefined
+    const order=result?.ticket
+    const orderAge=age(order?.reviewed_at)
+    const ready=!!order&&order.environment===(sandbox?'SANDBOX':'LIVE')&&order.preflight?.ready===true&&orderAge>=0&&orderAge<=45000&&
+-    !!live&&!!current?.ask&&order.order.instrument_token===current.instrument_key&&order.order.price===current.ask&&
++    (sandbox ? selected&&order.order.instrument_token===row.instrument_key
++     : !!live&&!!current?.ask&&order.order.instrument_token===current.instrument_key&&order.order.price===current.ask)&&
+     !!action?.startsWith('BUY ')&&!buyPending
+    const blocker=ready?'Ready':buyPending?'Submitting order…':autoError?'See order checks above':
+     !action?.startsWith('BUY ')?'Waiting for a Buy signal':!live||!current?.ask?'Waiting for a fresh ask':
+@@ -290,10 +306,18 @@ function ManualTradePreview({clock,token,sandbox=false}:{clock:number;token:stri
+      live?`${(age(current.quote_at)/1000).toFixed(1)}s old`:'STALE / UNAVAILABLE'}</td>
+     {orderEnabled&&<td>
+      {order&&<div>{order.lots} {order.lots===1?'lot':'lots'} · Qty {order.order.quantity} · Limit {money(order.order.price)} · Est. debit {money(order.estimated_debit)}</div>}
+-     <button className={ready?'up-confirm-ready':undefined} disabled={!ready}
++     {sandbox&&(!selected||!ready)&&<button type="button"
++      disabled={buyPending||(selected&&checking)||!signalAt||!action?.startsWith('BUY ')||!live||!current?.ask||!row.instrument_key}
++      onClick={()=>{
++       if(!signalAt||!row.instrument_key)return
++       setLadderReview(null)
++       setBuyMessage('')
++       setSandboxSelection({instrumentKey:row.instrument_key,signalAt,lots,nonce:++sandboxReviewSequence.current})
++      }}>{selected?'Review again':'Review contract'}</button>}
++     {(!sandbox||selected)&&<button className={ready?'up-confirm-ready':undefined} disabled={!ready}
+       aria-label={`Confirm ${sandbox?'Sandbox':'Live'} Buy ${row.strike} ${preview.side}`}
+-      onClick={()=>{if(ready&&order)void confirmBuy({ticket_id:order.id,confirmation:sandbox?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'})}}>Confirm {sandbox?'Sandbox':'Live'} Buy</button>
+-     <div>{blocker}</div>
++      onClick={()=>{if(ready&&order)void confirmBuy({ticket_id:order.id,confirmation:sandbox?'CONFIRM_SANDBOX_BUY':'CONFIRM_BUY'})}}>Confirm {sandbox?'Sandbox':'Live'} Buy</button>}
++     {(!sandbox||selected)&&<div>{blocker}</div>}
+     </td>}
+    </tr>
+   })}</tbody></table></div>}
