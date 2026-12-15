@@ -11,6 +11,7 @@ import HilegaDecisionTable,{type HilegaAudit} from './hilegaDecisionTable'
 import {overlayDirectionalTradeMarkers} from './hilegaDirectionalTradeMarkerOverlay'
 import {augmentDirectionalRowsWithTrades,overlayDirectionalAuditReports} from './hilegaDirectionalAuditOverlay'
 import HilegaHistoricalReplay from './hilegaHistoricalReplay'
+import HilegaE08Workspace from './hilegaE08Workspace'
 import HilegaUpstoxSandboxDashboard from './hilegaUpstoxSandboxDashboard'
 import './liveShadow.css'
 
@@ -362,10 +363,12 @@ export default function HilegaMilegaShadow(){
   if(workspaceMode==='HISTORICAL_REPLAY')return <div className="shadow-page hilega-page">
     {modeSelector}
     <HilegaHistoricalReplay/>
+    <HilegaE08Workspace replay/>
   </div>
 
   return <div className="shadow-page hilega-page">
     {modeSelector}
+    <HilegaE08Workspace/>
     {error&&<div className="banner error">{error}</div>}
 
     <div className="shadow-safety"><b>Active strategy: {status?.selected_live_shadow_strategy??'Loading'}</b><span>{status?.strategy_version===BODY60_LIVE_VERSION?'v1.4 · Normal BODY60 + zone follow-up + old Hilega in-zone':'Structural exit · exit-first processing'}</span></div>
