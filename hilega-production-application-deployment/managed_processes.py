@@ -49,6 +49,11 @@ def inspect(root,proc_root=Path('/proc')):
     root=Path(root).resolve();active=processes(root,proc_root);records=[]
     for kind in ('api','worker'):
         path=root/'data/runtime'/f'{kind}.json'
+        if not path.exists() and not path.is_symlink():
+            _need(not any(r['role']==kind for r in active),
+                  'RUNNING_ROLE_WITHOUT_PID_RECORD_'+kind.upper())
+            records.append(dict(role=kind,pid=None,state='NOT_RUNNING_NO_RECORD'))
+            continue
         _need(path.is_file() and not path.is_symlink(),'MANAGED_PID_RECORD_REQUIRED_'+kind.upper())
         data=json.loads(path.read_text())
         _need(data.get('service')==kind and Path(data.get('project_root','')).resolve()==root and
