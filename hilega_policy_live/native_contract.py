@@ -4,7 +4,7 @@ import json
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 POLICY='RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'
-VERSION='rsi-two-route-1.0.0-3m-native-confirmed-midpoint'
+VERSION='rsi-two-route-1.4.0-3m-body60-zone-followup-old-directional'
 IST=ZoneInfo('Asia/Kolkata')
 ENTRIES={'ENTRY_PATH1_ROUTE_A_CROSS_RSI50_ABOVE_WMA21':'BULLISH','ENTRY_BEARISH_ROUTE_B_STRUCTURAL':'BEARISH'}
 EXITS={'STRUCTURAL_EXIT_RSI_CROSS_BELOW_WMA21':'BULLISH','STRUCTURAL_EXIT_BEARISH_RSI_CROSS_ABOVE_WMA21':'BEARISH'}

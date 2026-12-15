@@ -2,9 +2,9 @@
 from pathlib import Path
 import hashlib,json,runpy,os,sys
 sys.dont_write_bytecode=True
-root=Path('/home/aloknagaonkar46/RB-ITOS-AI/data/runtime/hilega-closed-releases/e21825cbe956c8d13492684861dee2e00a2e48d17c79d0a9f6418e615d956b75')
+root=Path('/home/aloknagaonkar46/RB-ITOS-AI/data/runtime/hilega-closed-releases/1c70eb2440c3872c8d14397bf9e911fe444c3ddc9221f15db896fa176f885d14')
 raw=(root/"RELEASE-MANIFEST.json").read_bytes()
-if hashlib.sha256(raw).hexdigest()!='e21825cbe956c8d13492684861dee2e00a2e48d17c79d0a9f6418e615d956b75':raise ValueError("CLOSED_RELEASE_MANIFEST_CHANGED")
+if hashlib.sha256(raw).hexdigest()!='1c70eb2440c3872c8d14397bf9e911fe444c3ddc9221f15db896fa176f885d14':raise ValueError("CLOSED_RELEASE_MANIFEST_CHANGED")
 for name,expected in json.loads(raw)["files"].items():
     rel=Path(name)
     if rel.is_absolute() or ".." in rel.parts:raise ValueError("CLOSED_RELEASE_PATH_INVALID")

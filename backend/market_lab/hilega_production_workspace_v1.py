@@ -124,6 +124,10 @@ def _manual_preview_chain_verified(path):
 
 @router.get('/manual-trade-preview')
 def manual_trade_preview(actor=Depends(authorize), signal_only: bool = False):
+    return _manual_trade_preview(actor, signal_only=signal_only)
+
+
+def _manual_trade_preview(actor, *, signal_only=False, sandbox_only=False):
     import httpx
     from .hilega_directional_live_shadow_ui_v1 import STEP_AUDIT_PATH, status as directional_status, trade_dashboard
     from .hilega_manual_trade_preview_v1 import ladder, select_trade, timestamp
@@ -133,12 +137,12 @@ def manual_trade_preview(actor=Depends(authorize), signal_only: bool = False):
     wait = dict(action='WAIT', sandbox_action='WAIT', side=None, rows=[], execution_enabled=False)
     if mode() != 'SIMULATION_ONLY':
         return wait
-    wait['manual_buy_enabled'] = manual_buy_enabled()
+    wait['manual_buy_enabled'] = not sandbox_only and manual_buy_enabled()
     wait['sandbox_buy_enabled'] = sandbox_enabled()
     state = directional_status(fast=True)
     version = state.get('strategy_version')
     if (not state.get('directional_mode_active') or not version
-            or not _manual_preview_chain_verified(STEP_AUDIT_PATH)):
+            or (not sandbox_only and not _manual_preview_chain_verified(STEP_AUDIT_PATH))):
         return wait
     trades = [row for row in trade_dashboard().get('trades', [])
               if row.get('strategy_version') == version]
@@ -247,20 +251,20 @@ class SandboxBuyConfirmation(BaseModel):
 def manual_sandbox_buy_review_ladder(command: ManualBuyLadderReview, actor=Depends(authorize)):
     from .hilega_manual_buy_v1 import review_ladder
     return manual_buy_call(lambda: review_ladder(
-        lambda: manual_trade_preview(actor), command.signal_at, command.lots, sandbox=True))
+        lambda: _manual_trade_preview(actor, sandbox_only=True), command.signal_at, command.lots, sandbox=True))
 
 
 @router.post("/manual-sandbox-buy/review")
 def manual_sandbox_buy_review(command: ManualBuyReview, actor=Depends(authorize)):
     from .hilega_manual_buy_v1 import review
-    return manual_buy_call(lambda: review(manual_trade_preview(actor),
+    return manual_buy_call(lambda: review(_manual_trade_preview(actor, sandbox_only=True),
         command.signal_at, command.offset, command.lots, sandbox=True))
 
 
 @router.post("/manual-sandbox-buy/confirm")
 def manual_sandbox_buy_confirm(command: SandboxBuyConfirmation, actor=Depends(authorize)):
     from .hilega_manual_buy_v1 import confirm_sandbox
-    return manual_buy_call(lambda: confirm_sandbox(command.ticket_id.hex, lambda: manual_trade_preview(actor)))
+    return manual_buy_call(lambda: confirm_sandbox(command.ticket_id.hex, lambda: _manual_trade_preview(actor, sandbox_only=True)))
 
 
 @router.get("/manual-sandbox-buy/orders")

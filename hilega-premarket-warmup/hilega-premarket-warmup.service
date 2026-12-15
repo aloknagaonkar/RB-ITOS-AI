@@ -1,0 +1,8 @@
+[Unit]
+Description=Verify and recover Hilega warmup candle caches
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/RB-ITOS-AI
+Environment=PYTHONPATH=backend
+ExecStart=%h/RB-ITOS-AI/.venv/bin/python -u -B %h/RB-ITOS-AI/hilega-premarket-warmup/repair.py --scheduled

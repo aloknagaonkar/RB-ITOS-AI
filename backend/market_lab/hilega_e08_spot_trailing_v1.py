@@ -70,7 +70,7 @@ class Store:
         return json.loads(row[0]) if row else None
     def save(self,s):
         self.db.execute("INSERT INTO e08 VALUES(?,?) ON CONFLICT(position_id) DO UPDATE SET body=excluded.body",(s["position_id"],json.dumps(s,sort_keys=True)))
-    def open(self,pid,side,entry_spot,filled_at,spot_at,observed_at,config=Config()):
+    def open(self,pid,side,entry_spot,filled_at,spot_at,observed_at,config=Config(),*,native_reference=None):
         """Call on confirmed actual position only; spot captured at or before fill."""
         if not isinstance(pid,str) or not pid or side not in ("CE","PE"):
             raise ValueError("INVALID_POSITION")
@@ -78,6 +78,12 @@ class Store:
         if not quote <= fill <= received or number((fill-quote).total_seconds())>number(config.max_age_seconds) or number((received-quote).total_seconds())>number(config.max_age_seconds):
             raise ValueError("ENTRY_SPOT_NOT_FRESH")
         s=dict(position_id=pid,side=side,config=asdict(config),entry_spot=str(entry),entry_at=fill.isoformat(),entry_spot_at=quote.isoformat(),last_at=quote.isoformat(),current_spot=str(entry),highest=str(entry),lowest=str(entry),mfe="0",mae="0",active=False,trail=None,phase="OPEN",intent=None,closed_at=None,peak_option_pnl=None,current_option_pnl=None,option_pnl_at=None)
+        if native_reference is not None:
+            signal=stamp(native_reference["signal_at"]); seen=stamp(native_reference["received_at"])
+            if not signal<=seen<=quote:raise ValueError("INVALID_NATIVE_REFERENCE_TIMES")
+            s.update(reference_basis="FIRST_FRESH_SPOT_AFTER_NATIVE_SIGNAL",native_signal_at=signal.isoformat(),
+                     native_signal_spot=str(positive(native_reference["signal_spot"])),native_signal_received_at=seen.isoformat(),
+                     entry_delay_seconds=(fill-signal).total_seconds(),pre_reference_excursion_known=False)
         with self.tx():
             old=self.get(pid)
             if old is not None:

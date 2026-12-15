@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Hilega warmup verification before the market session
+
+[Timer]
+OnCalendar=*-*-* 08:50:00 Asia/Kolkata
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -164,7 +164,7 @@ class Publisher:
         self.e08_error = None
         self.e08_disconnect = threading.Event()
         self.e08_seen_drops = 0
-        if os.getenv('HILEGA_E08_SHADOW_ENABLED','0') == '1':
+        if (ROOT/'config/hilega-e08-observation.enabled').is_file() and (ROOT/'config/hilega-e08-observation.enabled').read_bytes()==b'E08_OBSERVATION_ONLY_V1\n':
             try:
                 from market_lab.hilega_e08_publisher_adapter_v1 import PublisherE08
                 self.e08 = PublisherE08(ROOT/'data/live-observation/hilega-e08-v1')

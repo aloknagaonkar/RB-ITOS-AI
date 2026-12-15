@@ -422,6 +422,9 @@ def create_app(engine=None, historical_gateway_factory=None):
         if _path not in _hilega_replay_paths:
             app.add_api_route(_path, _endpoint, methods=['GET'])
     app.openapi_schema=None
+    from .hilega_e08_shadow_api_v1 import router as _e08_observation_router
+    app.include_router(_e08_observation_router, prefix="/api/live-shadow/hilega-rsi-two-route")
+    app.openapi_schema=None
     dist = Path("frontend/dist")
     if dist.is_dir():
         app.mount("/", StaticFiles(directory=dist, html=True), name="ui")

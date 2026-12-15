@@ -10,6 +10,7 @@ def on_row(self,row,*,current=None):
     if not isinstance(p,dict):raise ContractBlocked('SOURCE_PAYLOAD_INVALID')
     # The append-only journal includes older strategies. Never relabel those rows.
     if p.get('policy_id')!=POLICY and p.get('strategy_id')!=STRATEGY:return
+    if p.get('strategy_id')==STRATEGY and p.get('strategy_version')=='rsi-two-route-1.0.0-3m-native-confirmed-midpoint':return
     if p.get('policy_id')!=POLICY or p.get('strategy_version')!=VERSION or p.get('strategy_id')!=STRATEGY:
         raise ContractBlocked('SOURCE_POLICY_OR_VERSION_MISMATCH')
     stage=row.get('stage')
@@ -20,7 +21,7 @@ def on_row(self,row,*,current=None):
         if p.get('accepted_events')!=[]:raise ContractBlocked('PRICE_OBSERVATION_CANNOT_SIGNAL')
         if 'reconstructed' in p and p['reconstructed'] is not False:raise ContractBlocked('INVALID_PRICE_RECONSTRUCTION_FLAG')
         at=minute_time(p.get('decision_timestamp'))
-        checkpoint=minute_time(row.get('checkpoint'))
+        checkpoint=minute_time(row.get('checkpoint'),checkpoint=True)
         if at-checkpoint!=timedelta(minutes=1):raise ContractBlocked('COMPLETED_MINUTE_AVAILABILITY_MISMATCH')
         if minute_time(row.get('event_time'))!=at:raise ContractBlocked('PRICE_EVENT_TIME_MISMATCH')
         events=[]
@@ -54,11 +55,13 @@ def on_row(self,row,*,current=None):
                      signal_timestamp=event['event_at'],spot=float(close),strategy_version=VERSION,strategy_policy_id=POLICY)
         self.state['pending'][oid]=dict(context=context,audit_sequence=row['sequence'],event_type=event['source_event'])
 
-def minute_time(value):
+def minute_time(value,*,checkpoint=False):
     try:at=datetime.fromisoformat(value)
     except (TypeError,ValueError):raise ContractBlocked('INVALID_PRICE_TIMESTAMP') from None
     if at.tzinfo is None or at.utcoffset() is None:raise ContractBlocked('AWARE_SOURCE_TIMESTAMP_REQUIRED')
     at=at.astimezone(IST)
     if at.second or at.microsecond:raise ContractBlocked('EXACT_COMPLETED_MINUTE_REQUIRED')
-    if not (9*60+16<=at.hour*60+at.minute<=15*60+30):raise ContractBlocked('PRICE_OUTSIDE_SESSION_ENVELOPE')
+    lower=9*60+15 if checkpoint else 9*60+16
+    upper=15*60+29 if checkpoint else 15*60+30
+    if not (lower<=at.hour*60+at.minute<=upper):raise ContractBlocked('PRICE_OUTSIDE_SESSION_ENVELOPE')
     return at

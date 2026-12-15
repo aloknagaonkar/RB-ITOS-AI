@@ -12,11 +12,11 @@ router=APIRouter(prefix="/e08",tags=["E08 observation only"])
 def repo():
     return Path(os.getenv("HILEGA_RSI_REPO_ROOT",os.getcwd())).resolve()
 def enabled():
-    return os.getenv("HILEGA_E08_SHADOW_ENABLED","0")=="1"
+    return (Path(__file__).resolve().parents[2]/"config/hilega-e08-observation.enabled").is_file() and (Path(__file__).resolve().parents[2]/"config/hilega-e08-observation.enabled").read_bytes()==b"E08_OBSERVATION_ONLY_V1\n"
 @router.get("/status")
 def status():
     path=repo()/"data/live-observation/hilega-e08-v1/model.sqlite3"
-    base=dict(observation_only=True,execution_enabled=False,enabled=enabled(),reference_basis="NATIVE_MODELED_ENTRY")
+    base=dict(observation_only=True,execution_enabled=False,enabled=enabled(),reference_basis="FIRST_FRESH_SPOT_AFTER_NATIVE_SIGNAL")
     if not enabled():return dict(base,status="DISABLED",positions=[])
     if not path.is_file():return dict(base,status="WAITING_FOR_VERIFIED_OBSERVATIONS",positions=[])
     try:

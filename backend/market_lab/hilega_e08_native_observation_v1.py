@@ -32,7 +32,7 @@ class NativeObserver:
         # native model price is not a broker entry spot; label it explicitly.
         self.store.open(pid,side,entry_price,entry_at,entry_at,seen_at,self.config)
         return pid
-    def audit(self,row,seen_at):
+    def audit(self,row,seen_at,*,entry_handler=None,exit_handler=None):
         p=row.get("payload") or {}
         if p.get("strategy_version")!=VERSION or p.get("policy_id")!=POLICY:
             return []
@@ -54,9 +54,13 @@ class NativeObserver:
             ent=stamp(d["entry_time"]);pid=self.key(side,ent)
             if name in ENTRY:
                 if ent!=at:raise ValueError("NATIVE_ENTRY_TIME_INVALID")
-                self.position(side,ent,d["entry_price"],seen_at)
-                actions.append({"event":"MODEL_ENTRY","position_id":pid})
+                if entry_handler is None:
+                    self.position(side,ent,d["entry_price"],seen_at)
+                    actions.append({"event":"MODEL_ENTRY","position_id":pid})
+                else:
+                    actions.append(entry_handler(side,ent,d["entry_price"],seen_at))
             else:
+                if exit_handler is not None:exit_handler(pid)
                 s=self.store.get(pid)
                 if s is None:
                     actions.append({"event":"UNTRACKED_MODEL_EXIT","position_id":pid})
