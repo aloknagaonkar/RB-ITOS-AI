@@ -151,3 +151,7 @@ def configuration_session(session_date:str,configuration:str):
         result.update(recorded_live=False,replay_kind='CONFIGURATION_REPLAY',configuration=configuration)
         return result
     except ValueError as exc:raise HTTPException(409,str(exc)) from None
+
+# E08 observation-only endpoints; existing replay routes unchanged.
+from ..hilega_e08_shadow_api_v1 import router as e08_router
+router.include_router(e08_router)
