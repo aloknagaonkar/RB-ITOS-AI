@@ -33,21 +33,58 @@ def flat(s):
 def tree(d):
     return {str(p.relative_to(d)):sha(p.read_bytes()) for p in d.rglob("*") if p.is_file()}
 def stage_frontend(repo,stage,review):
-    # Rebuild from deployed sources, not the separate research build.
-    front=stage/"frontend"
-    shutil.copytree(repo/"frontend",front,ignore=shutil.ignore_patterns("node_modules","dist",".git","*.tsbuildinfo"))
-    subprocess.run(["npm","ci","--no-audit","--no-fund"],cwd=front,check=True,timeout=180)
+    # Earlier UI releases deployed dist from a separate worktree and retained
+    # the exact modified workspace source in their recovery receipts.
+    live=tree(repo/"frontend/dist")
+    candidates=[]
+    for receipt in sorted((repo/"data/recovery").glob("hilega-sandbox-direct-buy-*/receipt.json"),reverse=True):
+        try:
+            data=json.loads(receipt.read_text())
+            original=receipt.parent/"built-from/frontend/src/hilegaProductionWorkspace.tsx"
+            source=Path(data.get("frontend_source") or repo/"frontend").resolve()
+            if original.is_file() and source.is_dir() and source.is_relative_to(Path.home()):
+                candidates.append((source,original,receipt))
+        except (ValueError,OSError,TypeError):continue
+    candidates.append((repo/"frontend",None,None))
+    front=None
+    for index,(source,override,receipt) in enumerate(candidates[:8]):
+        attempt=stage/("frontend-baseline-"+str(index))
+        shutil.copytree(source,attempt,ignore=shutil.ignore_patterns("node_modules","dist",".git","*.tsbuildinfo",".env*"))
+        if override:write(attempt/"src/hilegaProductionWorkspace.tsx",override.read_bytes())
+        print("CHECKING_FRONTEND_BASELINE:",source,"RECEIPT:",receipt,flush=True)
+        try:
+            subprocess.run(["npm","ci","--no-audit","--no-fund"],cwd=attempt,check=True,timeout=180)
+            subprocess.run(["npm","run","build"],cwd=attempt,check=True,timeout=180)
+        except subprocess.SubprocessError:
+            print("BASELINE_BUILD_FAILED",flush=True);continue
+        baseline=tree(attempt/"dist")
+        mismatch=[k for k,v in baseline.items() if live.get(k)!=v]
+        if mismatch:
+            print("BASELINE_MISMATCH:",mismatch[:5],flush=True);continue
+        front=attempt
+        print("FRONTEND_BASELINE_REPRODUCED:",source,flush=True)
+        break
+    if front is None:raise ValueError("DEPLOYED_FRONTEND_SOURCE_NOT_REPRODUCED")
+    # Preserve all unrelated deployed UI source. Merge only the reviewed E08
+    # edit against the exact source just rebuilt.
+    rel="frontend/src/hilegaMilegaShadow.tsx"
+    target=front/"src/hilegaMilegaShadow.tsx"
+    ancestor=git(review,BASE,rel);updated=git(review,CANDIDATE,rel)
+    if target.read_bytes()!=ancestor:
+        ours=stage/"merge-ours";old=stage/"merge-base";theirs=stage/"merge-theirs"
+        write(ours,target.read_bytes());write(old,ancestor);write(theirs,updated)
+        merged=subprocess.run(["git","merge-file","-p",str(ours),str(old),str(theirs)],capture_output=True)
+        if merged.returncode:raise ValueError("E08_FRONTEND_SOURCE_MERGE_CONFLICT")
+        updated=merged.stdout
+    write(target,updated)
+    component=front/"src/hilegaE08Workspace.tsx"
+    if component.exists():raise ValueError("E08_COMPONENT_ALREADY_EXISTS")
+    write(component,git(review,CANDIDATE,"frontend/src/hilegaE08Workspace.tsx"))
     subprocess.run(["npm","run","build"],cwd=front,check=True,timeout=180)
-    baseline=tree(front/"dist");live=tree(repo/"frontend/dist")
-    mismatch=[k for k,v in baseline.items() if live.get(k)!=v]
-    if mismatch:
-        print("FRONTEND_BASELINE_MISMATCH:",mismatch[:15],flush=True)
-        raise ValueError("DEPLOYED_FRONTEND_SOURCE_NOT_REPRODUCED")
-    print("FRONTEND_BASELINE_REPRODUCED",flush=True)
-    for rel in CHANGED+ADDED:
-        if rel.startswith("frontend/"):write(stage/rel,git(review,CANDIDATE,rel))
-    subprocess.run(["npm","run","build"],cwd=front,check=True,timeout=180)
+    # Save the staged UI source as the verified basis for future rebuilds.
+    (stage/"frontend-source-used.txt").write_text(str(source)+"\n")
     return front
+
 def companion(repo,files):
     pid=int(ctl("show",COMP,"-p","MainPID","--value"))
     if pid<=0:raise ValueError("REFERENCE_SERVICE_NOT_RUNNING")
@@ -100,6 +137,8 @@ def main():
             if rel.endswith(".py"):compile(new,rel,"exec")
             files[p]=(old,new)
         front=stage_frontend(repo,stage,review)
+        p=repo/"frontend/src/hilegaMilegaShadow.tsx"
+        files[p]=(files[p][0],(front/"src/hilegaMilegaShadow.tsx").read_bytes())
         # Add new hashed assets before switching index; retain old assets for existing tabs.
         for p in sorted((front/"dist").rglob("*")):
             if p.is_file():
