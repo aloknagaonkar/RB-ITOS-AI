@@ -11,6 +11,7 @@ import math
 import os
 import queue
 import signal
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -161,6 +162,8 @@ class Publisher:
         self.last_report = 0
         self.e08 = None
         self.e08_error = None
+        self.e08_disconnect = threading.Event()
+        self.e08_seen_drops = 0
         if os.getenv('HILEGA_E08_SHADOW_ENABLED','0') == '1':
             try:
                 from market_lab.hilega_e08_publisher_adapter_v1 import PublisherE08
@@ -236,11 +239,16 @@ class Publisher:
 
     def stream_closed(self):
         self.connected = False
-        self.e08_call('block','SPOT_STREAM_DISCONNECTED')
+        self.e08_disconnect.set()
         # Tick data remains timestamped and expires; no synthetic heartbeat marks.
 
     def drain(self):
-        if self.drops: self.e08_call('block','SPOT_QUEUE_DROP')
+        if self.e08_disconnect.is_set():
+            self.e08_disconnect.clear()
+            self.e08_call('block','SPOT_STREAM_DISCONNECTED')
+        if self.drops != self.e08_seen_drops:
+            self.e08_seen_drops = self.drops
+            self.e08_call('block','SPOT_QUEUE_DROP')
         for _ in range(2048):
             try:
                 raw = self.messages.get_nowait()
