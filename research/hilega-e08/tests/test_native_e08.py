@@ -50,3 +50,33 @@ class HookTests(unittest.TestCase):
    tick(1040,1);self.assertEqual(p.store.get(pid)["trail"],"1020")
    tick(1000,8);self.assertEqual(p.store.get(pid)["continuity_block"],"SPOT_OBSERVATION_GAP");self.assertIsNone(p.store.get(pid)["intent"])
    p.close();p=PublisherE08(td);self.assertEqual(p.store.get(pid)["continuity_block"],"RESTART_GAP_NOT_RECONCILED");p.close()
+
+
+class DelayedCaptureTests(unittest.TestCase):
+ def test_late_signal_uses_fresh_tick_and_preserves_native_identity(self):
+  from market_lab.hilega_e08_publisher_adapter_v1 import PublisherE08
+  import tempfile
+  with tempfile.TemporaryDirectory() as td:
+   p=PublisherE08(td)
+   name="ENTRY_PATH1_ROUTE_A_CROSS_RSI50_ABOVE_WMA21"
+   row=dict(stage="DIRECTIONAL_DECISION",status="PROCESSED",payload=dict(strategy_version=VERSION,policy_id=POLICY,decision_timestamp=T.isoformat(),accepted_events=[name],event_details=[dict(event_type=name,event_time=T.isoformat(),entry_time=T.isoformat(),entry_price=1000)]))
+   seen=T+timedelta(seconds=30);pid=p.observer.key("CE",T)
+   self.assertEqual(p.audit(row,seen)[0]["event"],"ENTRY_QUEUED")
+   def tick(x,i,delay=0):
+    t=T+timedelta(seconds=i);p.tick({"ltpc":{"ltp":x,"ltt":int(t.timestamp()*1000)}},t+timedelta(seconds=delay))
+   tick(1010,29,1);self.assertIsNone(p.store.get(pid))
+   tick(1010,31);s=p.store.get(pid)
+   self.assertEqual(s["entry_spot"],"1010");self.assertEqual(s["native_signal_spot"],"1000")
+   self.assertEqual(s["entry_delay_seconds"],31);self.assertFalse(s["pre_reference_excursion_known"])
+   tick(1050,32);self.assertEqual(p.store.get(pid)["trail"],"1030")
+   tick(1030,33);self.assertEqual(p.store.get(pid)["intent"]["reason"],REASON)
+   p.audit(row,seen+timedelta(seconds=4));self.assertEqual(len(p.active()),1)
+   p.close()
+ def test_pending_cancelled_and_old_signal_rejected(self):
+  from market_lab.hilega_e08_publisher_adapter_v1 import PublisherE08
+  import tempfile
+  with tempfile.TemporaryDirectory() as td:
+   p=PublisherE08(td);pid=p.observer.key("PE",T)
+   self.assertEqual(p.queue_entry("PE",T,1000,T+timedelta(seconds=91))["event"],"ENTRY_REJECTED")
+   p.queue_entry("PE",T,1000,T+timedelta(seconds=30));p.cancel_entry(pid)
+   self.assertFalse(p.pending);self.assertIsNone(p.store.get(pid));p.close()
