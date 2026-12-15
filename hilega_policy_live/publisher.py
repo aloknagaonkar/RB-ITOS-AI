@@ -159,6 +159,23 @@ class Publisher:
         self.last_mark = 0
         self.stopping = False
         self.last_report = 0
+        self.e08 = None
+        self.e08_error = None
+        if os.getenv('HILEGA_E08_SHADOW_ENABLED','0') == '1':
+            try:
+                from market_lab.hilega_e08_publisher_adapter_v1 import PublisherE08
+                self.e08 = PublisherE08(ROOT/'data/live-observation/hilega-e08-v1')
+            except Exception as exc:
+                self.e08_error = type(exc).__name__
+
+    def e08_call(self, method, *args):
+        if self.e08 is None: return
+        try:
+            getattr(self.e08, method)(*args)
+        except Exception as exc:
+            self.e08_error = type(exc).__name__
+            try: self.e08.block('E08_OBSERVATION_ERROR')
+            except Exception: pass
 
     def save(self):
         atomic(self.state_path, self.state)
@@ -168,7 +185,8 @@ class Publisher:
                status=status, observation_only=True, execution_enabled=False,
                config_missing=self.missing, stream_connected=self.connected,
                cached_instruments=len(self.cache), dropped_feed_messages=self.drops,
-               pending_entries=len(self.state['pending']), **extra))
+               pending_entries=len(self.state['pending']), e08_shadow_attached=self.e08 is not None,
+               e08_shadow_error=self.e08_error, **extra))
 
     def prune(self):
         cutoff = now()-timedelta(hours=2)
@@ -218,9 +236,11 @@ class Publisher:
 
     def stream_closed(self):
         self.connected = False
+        self.e08_call('block','SPOT_STREAM_DISCONNECTED')
         # Tick data remains timestamped and expires; no synthetic heartbeat marks.
 
     def drain(self):
+        if self.drops: self.e08_call('block','SPOT_QUEUE_DROP')
         for _ in range(2048):
             try:
                 raw = self.messages.get_nowait()
@@ -235,6 +255,7 @@ class Publisher:
             if at > now()+timedelta(seconds=1):
                 continue
             for key, feed in (message.get('feeds') or {}).items():
+                if key == UNDERLYING: self.e08_call('tick',feed,now())
                 old = self.cache.get(key)
                 if old and stamp(old['at']) > at:
                     continue
@@ -249,6 +270,7 @@ class Publisher:
         for (raw,) in self.store.db.execute('SELECT frame FROM state WHERE is_open=1'):
             keys.update(r['instrument_key'] for r in json.loads(raw)['top5'])
         keys.update(display_keys(self))
+        if self.e08 is not None: keys.add(UNDERLYING)
         additions = keys-self.subscribed
         removed = self.subscribed-keys
         if additions:
@@ -286,7 +308,10 @@ class Publisher:
 
     def on_row(self, row):
         from native_routing import on_row
-        return on_row(self, row, current=now())
+        current=now()
+        result=on_row(self, row, current=current)
+        self.e08_call('audit',row,current)
+        return result
 
     def request_exit(self, direction, at, reason):
         for pending in self.state['pending'].values():
@@ -415,6 +440,7 @@ class Publisher:
                 self.rest.close()
             self.save()
             self.store.close()
+            self.e08_call('close')
             self.report('STOPPED')
 
 
