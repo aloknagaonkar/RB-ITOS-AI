@@ -44,3 +44,38 @@ def replay(session_date:str,mode:str="C"):
             observations=body["observations"]
         return build_native_replay(str(day),load(repo(),day),[(str(d),load(repo(),d)) for d in required_sessions(day)],observations,Config(mode=="C",mode))
     except (ValueError,OSError,KeyError,TypeError) as exc:raise HTTPException(409,str(exc)) from None
+
+@router.get("/native-shadow/status")
+def native_shadow_status():
+    """Read only the separate matched-entry ledger, never broker state."""
+    from datetime import datetime, timezone
+    from .hilega_e08_native_shadow_ledger_v1 import LEDGER, MODEL, enabled as native_enabled
+    from .hilega_e08_spot_trailing_v1 import stamp
+    root=repo()
+    base=dict(model=MODEL, observation_only=True, execution_enabled=False,
+              independent_entry_recomputation=False, enabled=native_enabled(root), positions=[])
+    if not base["enabled"]:
+        return dict(base,status="DISABLED")
+    health_path=root/"data/live-observation/hilega-strike-observation-v1/collector-status.json"
+    collector={}
+    try:
+        candidate=json.loads(health_path.read_text())
+        if 0 <= (datetime.now(timezone.utc)-stamp(candidate["timestamp"])).total_seconds() <= 15:
+            collector=candidate
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    attached=(collector.get("e08_native_shadow_attached") is True and
+              collector.get("stream_connected") is True and collector.get("status")=="RUNNING")
+    status="RUNNING_MATCHED_NATIVE_SHADOW" if attached else "NOT_CONFIRMED_RUNNING"
+    path=root/LEDGER
+    if not path.is_file():
+        return dict(base,status="WAITING_FOR_SHADOW_LEDGER")
+    try:
+        con=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+        try:
+            rows=[json.loads(r[0]) for r in con.execute("SELECT body FROM positions ORDER BY id DESC LIMIT 100")]
+        finally:
+            con.close()
+    except (sqlite3.Error,ValueError):
+        raise HTTPException(409,"E08_NATIVE_SHADOW_STATE_UNAVAILABLE") from None
+    return dict(base,status=status,positions=rows,collector_error=collector.get("e08_native_shadow_error"))
