@@ -125,3 +125,69 @@ sealed-package review, full offline test qualification (including legacy
 preparation/ownership/health tests), controlled approval and rollback are
 required before any worker restart. Preserve the original package.
 The E08 release remains separate and disabled until all safety gates pass.
+
+## Installed disk-backed compatibility adaptation (2026-12-17)
+
+The actual VM inspection established that the sealed manifest lacks the
+standalone list verifier. Its bridge is
+`e33acdf365e25037101652b9877fd66f916d0d0325ef6c42037ecbfddd98283e`,
+worker `cdafeeaab3c918e55737dcd016b4c8abfbc1625f2734a3ba249a77a9c74185fd`,
+and guarded Source
+`f8001b66bbbfc0992f1155ade3e0ede93c9b6bbd8c4b382a3274aa48e7c01201`.
+The verifier returns a disk-backed `_VerifiedSourceRecords` and a
+`verified_poll_scope` owns its close; the limits are 2 GiB journal,
+8 MiB per record, 1,000,000 records. Do NOT use the earlier list-based
+adapter to replace this interface.
+
+The additional `hilega_verified_disk_prefix_v1.py` retains only an in-memory
+fixed-size verified-prefix checkpoint (inode, raw SHA-256, byte count,
+record count and final canonical record hash). Every poll re-hashes the
+exact old bytes and re-appends the old raw lines to a fresh **installed**
+disk sequence; only appended records are parsed and canonically verified.
+It never exposes a partial snapshot. The existing `verified_poll_scope`
+still owns and closes every independent snapshot; no persisted cache,
+pickle, history object reuse or cache file is added. The exact sealed
+resource bounds, validation on append and original uncached fallback
+are preserved. Observed concurrent noncooperating modifications are
+rejected more strictly than before, and a failed scoped cache cannot be
+retried or downgraded. The original `Source`, guard, heartbeat thresholds,
+control and execution semantics stay unchanged.
+
+`stage_sealed_disk_worker_review.py` verifies every file in the exact old
+manifest, the three observed file digests and guard binding. It inserts a
+small opt-in hook into the existing full reader, an explicit cache context
+around the actual worker loop, and includes the new helper. Removing the
+hook must reproduce the entire original bridge AST; removing the wrapper
+must reproduce the original loop AST. No source/guard edits. It reports
+other manifest files containing the old bridge/worker hashes so a later
+new-seal review can preserve all bindings. Its optional output directory
+contains only an **unsealed** three-file review delta, never a runnable
+release, approved launcher or manifest.
+
+From an updated qualification worktree, after market close:
+
+```bash
+REPO="$HOME/RB-ITOS-AI"
+RELEASE="$REPO/data/runtime/hilega-closed-releases/1c70eb2440c3872c8d14397bf9e911fe444c3ddc9221f15db896fa176f885d14"
+export PYTHONPATH="$PWD/backend:$PWD"
+"$REPO/.venv/bin/python" -m unittest discover -s research/hilega-audit-heartbeat/tests -v
+"$REPO/.venv/bin/python" research/hilega-audit-heartbeat/stage_sealed_disk_worker_review.py --release "$RELEASE"
+nice -n 10 "$REPO/.venv/bin/python" -u research/hilega-audit-heartbeat/benchmark_sealed_disk.py \
+    --release "$RELEASE" --journal "$REPO/data/live-observation/hilega-directional-v1/step-audit.jsonl" --warm-runs 3
+```
+
+The disk benchmark checks the manifest, extracts just the exact installed
+disk sequence, resource constants, verifier and poll-scope definitions
+into an independent standard-library review namespace; it does not import
+the real bridge/controller or execution stack. It compares all ordered
+record hashes and measures both verifier and one full record traversal.
+This is stronger than the earlier list benchmark but still not a live
+worker heartbeat measurement; additional poll/reconciliation work must
+be included in later live qualification. If the extracted definitions
+depend on unanticipated installed internals, the benchmark stops for
+review instead of importing the live stack. The local synthetic disk
+benchmark used a fixture class, not the still-unavailable installed class.
+
+A separate new sealed-release assembly and authorization remains necessary
+after this benchmark. No change to the 15-second gate and no automatic
+controller resume. The old session-date lease behavior is also unchanged.

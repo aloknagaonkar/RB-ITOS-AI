@@ -41,7 +41,7 @@ def call_names(node):
     return {x.func.id for x in ast.walk(node) if isinstance(x,ast.Call) and isinstance(x.func,ast.Name)}
 
 
-def instrument_worker(raw):
+def instrument_worker(raw,*,cache_module='hilega_verified_audit_snapshot_v1',cache_name='verified_snapshot_cache'):
     text=raw.decode("utf-8")
     tree=ast.parse(text)
     loops=[x for x in ast.walk(tree) if isinstance(x,ast.While)
@@ -63,15 +63,15 @@ def instrument_worker(raw):
          "WORKER_LOOP_FORMAT_REQUIRES_REVIEW")
     need(all(not line.strip() or line.startswith(indent) for line in lines[start:end]),
          "WORKER_LOOP_INDENTATION_REQUIRES_REVIEW")
-    scoped=(indent+"from market_lab.hilega_verified_audit_snapshot_v1 import verified_snapshot_cache\n"
-            +indent+"with verified_snapshot_cache(a.source):\n"
+    scoped=(indent+f"from market_lab.{cache_module} import {cache_name}\n"
+            +indent+f"with {cache_name}(a.source):\n"
             +"".join("    "+line if line.strip() else line for line in lines[start:end]))
     modified="".join(lines[:start])+scoped+"".join(lines[end:])
     candidate=ast.parse(modified)
     contexts=[n for n in ast.walk(candidate) if isinstance(n,ast.With)
               and any(isinstance(i.context_expr,ast.Call)
                       and isinstance(i.context_expr.func,ast.Name)
-                      and i.context_expr.func.id=="verified_snapshot_cache" for i in n.items)]
+                      and i.context_expr.func.id==cache_name for i in n.items)]
     need(len(contexts)==1 and len(contexts[0].body)==1
          and ast.dump(contexts[0].body[0])==ast.dump(loop),"WORKER_LOOP_SEMANTICS_CHANGED")
     return modified.encode("utf-8")

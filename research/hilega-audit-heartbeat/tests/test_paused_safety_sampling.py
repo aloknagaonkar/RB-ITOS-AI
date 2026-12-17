@@ -1,5 +1,5 @@
 """Exercise the real checker with a synthetic read-only preparation DB."""
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from datetime import datetime, timedelta
 from io import StringIO
 import json
@@ -35,7 +35,7 @@ class PausedSafetySamplingTests(unittest.TestCase):
         maintenance = self.root / "backups/hilega-preparation-activation-cvtlkibq/maintenance.json"
         maintenance.parent.mkdir(parents=True)
         maintenance.write_text(json.dumps({"children": {"api": 1, "worker": 2, "source": 3}}))
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             for table in ("control", "preparation_route", "sim_bridge_health", "preparation_source"):
                 db.execute("CREATE TABLE " + table + "(id INTEGER PRIMARY KEY,data TEXT)")
             db.execute("INSERT INTO control VALUES(1,?)",(json.dumps({"mode":"PAUSED"}),))
@@ -59,11 +59,11 @@ class PausedSafetySamplingTests(unittest.TestCase):
             # The full verification occurs here. Simulate a heartbeat arriving
             # during verification; checker must read the new DB row afterwards.
             if refresh:
-                with sqlite3.connect(self.db) as db:
+                with closing(sqlite3.connect(self.db)) as db, db:
                     db.execute("UPDATE sim_bridge_health SET data=? WHERE id=1",
                                (json.dumps(self.health(0)),))
             if unsafe:
-                with sqlite3.connect(self.db) as db:db.execute("INSERT INTO preparation_plans VALUES(1)")
+                with closing(sqlite3.connect(self.db)) as db, db:db.execute("INSERT INTO preparation_plans VALUES(1)")
             return [{"record_hash":"verified-record"}]
         domain = ModuleType("market_lab.domain");domain.IST=IST
         bridge = ModuleType("market_lab.hilega_production_simulator_bridge_v1");bridge.verified_records=verify
