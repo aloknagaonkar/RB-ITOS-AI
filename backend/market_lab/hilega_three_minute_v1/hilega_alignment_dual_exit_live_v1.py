@@ -70,6 +70,11 @@ class HilegaAlignmentDualExitLiveCoordinator(HilegaWmaGapLiveCoordinatorV2):
             if fields:
                 payload = {**(payload or {}), **fields}
             payload = {**(payload or {}), 'event_contract_id': EVENT_CONTRACT_ID}
+            if (stage == 'DIRECTIONAL_DECISION' and status == 'PROCESSED'
+                    and not payload.get('reconstructed')
+                    and any(name in ENTRY_TYPES for name in payload.get('accepted_events', ()))):
+                # now is the modeled candle boundary, not wall-clock publication.
+                payload['native_publish_started_at'] = datetime.now(IST).isoformat()
         return super()._audit(now, stage, status, payload, **kwargs)
 
     def _reset_policy_session(self):

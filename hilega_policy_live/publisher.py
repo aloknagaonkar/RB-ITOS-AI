@@ -318,7 +318,7 @@ class Publisher:
         from native_routing import on_row
         current=now()
         result=on_row(self, row, current=current)
-        self.e08_call('audit',row,current)
+        self.e08_call('audit',row,current,now())
         return result
 
     def request_exit(self, direction, at, reason):

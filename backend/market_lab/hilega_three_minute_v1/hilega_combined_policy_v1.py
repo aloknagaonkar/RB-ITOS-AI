@@ -52,6 +52,76 @@ class NativeGate(WmaGapGate):
             self.native_engine.active=None;self.native_engine.clear_pending()
         return closed
 
+    def accept_e08_candidate(self, request, *, now, enabled=False):
+        """Owner-scoped MODELED intrabar close for a reviewed caller only.
+
+        Not invoked by the live worker: durable intrabar audit/recovery and
+        consumers must be integrated before any activation. Existing candle
+        exits win when the owner has already closed, or a boundary is due.
+        This method neither sends orders nor mutates option lifecycles.
+        """
+        from ..hilega_e08_native_exit_candidate_v1 import ExitRequest, IST
+        from ..hilega_e08_spot_trailing_v1 import REASON, positive, stamp
+        if enabled is not True or not isinstance(request, ExitRequest) or request.reason != REASON:
+            return None
+        engine = self.native_engine
+        active = engine.active if engine else None
+        if (not active or self.locked or not self.active or not engine.audits
+                or active['trade_id'] != request.trade_id or active['side'] != request.side
+                or self.owner != SIDE[request.side]):
+            return None
+        entry = stamp(active['entry_time'])
+        at = stamp(now)
+        trigger = stamp(request.trigger_at)
+        exchange = stamp(request.exchange_at)
+        bound = stamp(request.bound_at)
+        ref = stamp(request.reference_at)
+        boundary = stamp(engine.audits[-1]['decision_time'])
+        if not (entry == stamp(request.entry_at) == stamp(self.active['time'])
+                and positive(self.active['price']) == positive(active['entry_price'])
+                and entry <= bound <= ref < exchange <= trigger <= at
+                and (trigger-exchange).total_seconds() <= 5
+                and (at-exchange).total_seconds() <= 5
+                and boundary <= exchange and at < boundary+timedelta(minutes=3)
+                and time(9,15) <= at.astimezone(IST).time() < time(15,30)
+                and entry.astimezone(IST).date() == at.astimezone(IST).date()):
+            return None
+        price, highest, lowest, reference, trail = map(positive, (
+            request.spot, request.highest, request.lowest, request.reference_spot, request.trail))
+        if not lowest <= min(price, reference) <= max(price, reference) <= highest:
+            return None
+        bull = request.side == 'CE'
+        if not (highest-reference >= 40 and price <= trail == highest-20 if bull
+                else reference-lowest >= 40 and price >= trail == lowest+20):
+            return None
+        side = request.side
+        fill = float(price)
+        sign = 1 if bull else -1
+        entry_price = float(active['entry_price'])
+        points = sign*(fill-entry_price)
+        peak = max(0., sign*(float(highest if bull else lowest)-entry_price))
+        adverse = min(0., sign*(float(lowest if bull else highest)-entry_price))
+        local_trigger = trigger.astimezone(IST)
+        event = StrategyEvent(EXIT[side],local_trigger,active['route_name'],'ACTIVE','IDLE',
+            exit_reason=REASON,details=dict(policy_id=POLICY_ID,strategy_version=VERSION,
+                native_trade_id=request.trade_id,route_name=active['route_name'],
+                exit_policy_owner=active.get('exit_policy_owner'),
+                exit_fill_basis='FRESH_SPOT_TRIGGER_MODELED',spot_exchange_at=exchange.isoformat(),
+                reference_at=ref.isoformat(),reference_spot=float(reference)))
+        trade = dict(active,exit_signal_time=local_trigger.isoformat(),exit_time=local_trigger.isoformat(),
+            exit_price=fill,points=points,exit_reasons=[REASON],exit_frame=None,
+            exit_checks=dict(e08_spot_trailing=True),exit_fill_basis='FRESH_SPOT_TRIGGER_MODELED',
+            peak_positive_points=peak,giveback_points=peak-points,worst_unrealized_points=adverse,
+            excursion_basis='OBSERVED_SPOT_SINCE_REFERENCE_ONLY',e08=vars(request).copy())
+        # The gate performs the same single-owner close; do not use the manual
+        # reset override (which would clear pending native entry confirmations).
+        closed = super().close(event,local_trigger,fill)
+        if closed is None:
+            return None
+        engine.trades.append(trade)
+        engine.active = None
+        return closed
+
 def make_gate(frames):return NativeGate()
 
 def reset_pending(gate):
