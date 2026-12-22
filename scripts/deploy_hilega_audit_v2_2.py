@@ -292,28 +292,29 @@ def patch_active_source(raw,new):
     need(sha(raw)==ACTIVE_SOURCE_SHA,'ACTIVE_SOURCE_HASH_CHANGED')
     old=zlib.decompress(base64.b64decode(BASE_SOURCE_B64,validate=True))
     need(blob(old)==FILES[SRC][0],'BASE_SOURCE_BLOB_CHANGED')
-    # Exact replacements, no fuzzy hunks. Preserve every byte outside those
-    # three reviewed regions of the active version.
-    anchors=[
-      (b'from market_lab.hilega_production_simulator_bridge_v1 import verified_records,accepted,POLICY,VERSION\n',
-       b'from market_lab.hilega_production_simulator_bridge_v1 import accepted,POLICY,VERSION\nfrom market_lab.hilega_verified_audit_reader_v2_2 import VerifiedAuditReaderV22\nfrom market_lab.hilega_verified_audit_snapshot_v1 import JournalError\n'),
-      (b'        self.checkpoint=lambda stage:None\n',
-       b'        self.checkpoint=lambda stage:None\n        self._audit_reader=VerifiedAuditReaderV22()\n        self._verified_source_at=None\n')]
-    begin=b'    def _run_source_once(self,path):\n'
-    end=b'            cursor=dict(path=source,sequence=row[\'sequence\'],hash=row[\'record_hash\'])\n'
-    def segment(data):
-        a=data.index(begin);b=data.index(end,a)
-        return data[a:b]
-    anchors.append((segment(old),segment(new)))
-    patched=raw
-    for a,b in anchors:
-        need(patched.count(a)==1,'ACTIVE_SOURCE_PATCH_CONTEXT_MISMATCH')
-        patched=patched.replace(a,b,1)
-    test=old
-    for a,b in anchors:test=test.replace(a,b,1)
-    need(test.rstrip()==new.rstrip(),'PATCH_NOT_EQUIVALENT_TO_QUALIFIED_BASELINE')
-    ast.parse(patched)
-    return patched
+    # Reconstruct the exact three differences reported by the VM and require
+    # byte-for-byte equality with the real pinned source. Never overwrite
+    # the registry-based policy/version admission with the older baseline.
+    def once(data,a,b):
+        need(data.count(a)==1,'ACTIVE_SOURCE_PATCH_CONTEXT_MISMATCH')
+        return data.replace(a,b,1)
+    registry=b'from market_lab.hilega_event_contract_registry_v1 import accepted,POLICY,resolve,source_timestamp\n'
+    old=once(old,
+        b'from market_lab.hilega_production_simulator_bridge_v1 import verified_records,accepted,POLICY,VERSION\nfrom market_lab.hilega_production_bridge_health_v1 import source_timestamp\n',
+        b'from market_lab.hilega_production_simulator_bridge_v1 import verified_records\n'+registry)
+    old=once(old,b'source_at=source_timestamp(records,POLICY,VERSION)',b'source_at=source_timestamp(records)')
+    old=once(old,b"need(p.get('strategy_version')==VERSION,'SOURCE_POLICY_OR_VERSION_MISMATCH')",b'resolve(p)')
+    need(old==raw,'ACTIVE_REGISTRY_SOURCE_RECONSTRUCTION_MISMATCH')
+    need(blob(new)==FILES[SRC][1],'CANDIDATE_SOURCE_BLOB_CHANGED')
+    new=once(new,
+        b'from market_lab.hilega_production_simulator_bridge_v1 import accepted,POLICY,VERSION\n',
+        registry)
+    new=once(new,b'from market_lab.hilega_production_bridge_health_v1 import source_timestamp\n',b'')
+    new=once(new,b'source_at=source_timestamp(batch.records,POLICY,VERSION)',b'source_at=source_timestamp(batch.records)')
+    new=once(new,b"need(p.get('strategy_version')==VERSION,'SOURCE_POLICY_OR_VERSION_MISMATCH')",b'resolve(p)')
+    ast.parse(new)
+    need(b'resolve(p)' in new and registry in new,'REGISTRY_VALIDATION_NOT_PRESERVED')
+    return new
 
 def run_cmd(cmd,**kw):
     return subprocess.run(cmd,check=True,capture_output=True,text=True,**kw)
@@ -446,8 +447,12 @@ def stage_smoke(repo,stage,release,data):
     # Existing pinned release's own disposable startup/restart qualification.
     env={'PATH':os.defpath,'HOME':str(stage),'TMPDIR':str(stage),'LANG':'C.UTF-8',
          'PYTHONDONTWRITEBYTECODE':'1'}
-    p=run_cmd([sys.executable,'-B',str(release/'rehearse.py'),'--release',str(release),
-               '--output',str(stage/'rehearsal')],cwd=stage,env=env,timeout=90)
+    try:
+        p=run_cmd([sys.executable,'-B',str(release/'rehearse.py'),'--release',str(release),
+                   '--output',str(stage/'rehearsal')],cwd=stage,env=env,timeout=90)
+    except subprocess.CalledProcessError as exc:
+        print('DISPOSABLE_RELEASE_REHEARSAL_ERROR:',(exc.stderr or '')[-4000:],flush=True)
+        raise
     report=json.loads((stage/'rehearsal/RESULT.json').read_text())
     need(report.get('status')=='ACTUAL_DISPOSABLE_CLOSED_WORKER_RESTART_PASS' and
          report.get('production_execution_enabled') is False,'PINNED_REHEARSAL_FAILED')
@@ -475,6 +480,108 @@ print('STAGED_SANDBOX_EMPTY_REPLAY_PASS')
     run_cmd([sys.executable,'-I','-B','-c',code,str(repo),str(overlay),str(stage)],
             cwd=stage,env=env,timeout=30)
     print('STAGED_RELEASE_REHEARSAL_AND_SANDBOX_SMOKE_PASS',flush=True)
+
+def stage_registry_replay(active,stage,release,journal):
+    # Replay only the active Source's registry boundary; no broker, evidence
+    # provider, five-leg execution or E08 callbacks. This is not a multi-day
+    # historical execution gate. Copy the closed journal without its lock.
+    fixture=stage/'registry-journal.jsonl'
+    def signature(p):
+        st=p.stat();return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+    before=signature(journal)
+    shutil.copyfile(journal,fixture)
+    need(signature(journal)==before and fixture.stat().st_size==before[2],
+         'JOURNAL_CHANGED_DURING_REGISTRY_REPLAY_COPY')
+    code="""import sys,json,sqlite3,importlib.util,gc
+from pathlib import Path
+from datetime import datetime
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import patch
+
+def offline(event,args):
+    if event in {'socket.connect','socket.getaddrinfo','subprocess.Popen','os.system'}:
+        raise RuntimeError('OFFLINE_EXTERNAL_ACTIVITY_BLOCKED')
+sys.addaudithook(offline)
+release,active,fixture=map(Path,sys.argv[1:4])
+sys.path[:0]=[str(release/'backend'),str(release/'runtime')]
+from market_lab.hilega_preparation_runtime_v1 import source,exit_dispatch
+from market_lab.hilega_verified_audit_reader_v2_2 import VerifiedAuditReaderV22
+name=source.__package__+'._prior_registry_source'
+spec=importlib.util.spec_from_file_location(name,active/'backend/market_lab/hilega_preparation_runtime_v1/source.py')
+old=importlib.util.module_from_spec(spec);sys.modules[name]=old;spec.loader.exec_module(old)
+
+reader=VerifiedAuditReaderV22()
+batch=reader.scan(fixture);rows=batch.records
+full=source.source_timestamp(rows)
+folded=None
+for start in range(0,len(rows),4096):
+    ts=source.source_timestamp(rows[start:start+4096])
+    if ts is not None and (folded is None or source.aware(ts)>source.aware(folded)):
+        folded=ts
+    assert folded==source.source_timestamp(rows[:start+4096]),'REGISTRY_PREFIX_TIMESTAMP_PARITY_FAILED'
+assert folded==full and source.source_timestamp(()) is None,'REGISTRY_TIMESTAMP_FOLD_FAILED'
+
+# Choose the latest date actually present for this active registry policy.
+dates=[]
+for row in rows:
+    p=row.get('payload') or {};at=p.get('decision_timestamp') or p.get('cutoff_timestamp')
+    if p.get('policy_id')==source.POLICY and at:
+        dates.append(source.aware(at))
+assert dates,'NO_ACTIVE_REGISTRY_POLICY_ROWS'
+at=max(dates)
+print('ACTIVE_REGISTRY_REPLAY_DATE:',source.day(at),flush=True)
+
+class Store:
+    def __init__(self):
+        self.conn=sqlite3.connect(':memory:')
+        self.conn.execute('CREATE TABLE preparation_source(id INTEGER PRIMARY KEY,data TEXT NOT NULL)')
+    @contextmanager
+    def db(self):
+        with self.conn:yield self.conn
+    @contextmanager
+    def lock(self):yield
+    def cursor(self):
+        return json.loads(self.conn.execute('SELECT data FROM preparation_source WHERE id=1').fetchone()[0])
+
+def replay(mod):
+    store=Store();events=[]
+    worker=mod.Source.__new__(mod.Source)
+    worker.s=SimpleNamespace(store=store,now=lambda:at)
+    worker._audit_reader=VerifiedAuditReaderV22();worker._verified_source_at=None
+    def record(es,cursor):
+        events.append(es)
+        with store.db() as db:worker._cursor(db,cursor)
+    worker._entry=lambda event,cursor:record([event],cursor)
+    with store.db() as db:worker._cursor(db,dict(path=str(fixture.resolve()),sequence=0,hash=None))
+    with patch.object(exit_dispatch,'dispatch_closed',
+                      side_effect=lambda obj,es,cursor,**kw:record(es,cursor)):
+        result=worker._run_source_once(fixture)
+        first=list(events)
+        assert worker._run_source_once(fixture)==result and events==first,'UNCHANGED_REPLAY_DUPLICATED_EVENTS'
+    return result,store.cursor(),first
+
+# Provide the prior consumer the already verified private rows; the new
+# consumer independently verifies the original immutable snapshot itself.
+old.verified_records=lambda path:rows
+expected=replay(old)
+reader.discard(batch);del batch;del rows;gc.collect()
+observed=replay(source)
+assert expected==observed,'ACTIVE_REGISTRY_SOURCE_BOUNDARY_PARITY_FAILED'
+assert observed[0]['source_at']==full,'ACTIVE_REGISTRY_FINAL_TIMESTAMP_MISMATCH'
+assert observed[2],'ACTIVE_REGISTRY_SOURCE_REPLAY_ZERO_EVENTS'
+print('ACTIVE_REGISTRY_TIMESTAMP_AND_BOUNDARY_PARITY_PASS',len(observed[2]),'events',sum(map(len,observed[2])),flush=True)
+"""
+    env={'PATH':os.defpath,'HOME':str(stage),'TMPDIR':str(stage),'LANG':'C.UTF-8',
+         'PYTHONDONTWRITEBYTECODE':'1'}
+    try:
+        run=run_cmd([sys.executable,'-I','-B','-c',code,str(release),str(active),str(fixture)],
+                    cwd=stage,env=env,timeout=180)
+    except subprocess.CalledProcessError as exc:
+        print('DISPOSABLE_REGISTRY_REPLAY_OUTPUT:',(exc.stdout or '')[-2500:],flush=True)
+        print('DISPOSABLE_REGISTRY_REPLAY_ERROR:',(exc.stderr or '')[-4000:],flush=True)
+        raise
+    print(run.stdout,flush=True)
 
 def unit_pins(repo):
     units={u:inspect_unit(u,repo) for u in TARGETS}
@@ -586,6 +693,7 @@ def deploy(args):
         stage=Path(tmp)
         release,pin=stage_release(active,stage,data)
         stage_smoke(repo,stage,release,data)
+        stage_registry_replay(active,stage,release,journal)
         # Candidate version is immutable under new content-addressed name.
         newroot=active.parent/pin
         oldlaunch=read_regular(launcher)
