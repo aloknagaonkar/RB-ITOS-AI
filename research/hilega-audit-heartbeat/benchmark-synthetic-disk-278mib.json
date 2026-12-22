@@ -1,0 +1,101 @@
+{
+  "environment": "local synthetic journal and fixture disk sequence; not actual installed class or live worker",
+  "measurements": {
+    "SYNTHETIC_FIXTURE": {
+      "bytes": 291507617,
+      "records": 44203,
+      "seconds": 13.658
+    },
+    "DISK_INPUT": {
+      "bytes": 291507617,
+      "synthetic": true
+    },
+    "DISK_FULL": {
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 14.6,
+      "records": 44203,
+      "snapshot_seconds": 11.812,
+      "total_seconds": 15.888,
+      "traversal_seconds": 4.033
+    },
+    "DISK_COLD": {
+      "bytes_hashed": 291507617,
+      "newly_verified_records": 44203,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 14.6,
+      "previous_verified_bytes": 0,
+      "records": 44203,
+      "snapshot_seconds": 13.295,
+      "total_records": 44203,
+      "total_seconds": 17.388,
+      "traversal_seconds": 4.075
+    },
+    "DISK_WARM_1": {
+      "bytes_hashed": 291507617,
+      "newly_verified_records": 0,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 14.6,
+      "previous_verified_bytes": 291507617,
+      "records": 44203,
+      "snapshot_seconds": 1.093,
+      "total_records": 44203,
+      "total_seconds": 4.873,
+      "traversal_seconds": 3.767
+    },
+    "DISK_WARM_2": {
+      "bytes_hashed": 291507617,
+      "newly_verified_records": 0,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 14.6,
+      "previous_verified_bytes": 291507617,
+      "records": 44203,
+      "snapshot_seconds": 1.015,
+      "total_records": 44203,
+      "total_seconds": 4.841,
+      "traversal_seconds": 3.813
+    },
+    "DISK_WARM_3": {
+      "bytes_hashed": 291507617,
+      "newly_verified_records": 0,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 14.6,
+      "previous_verified_bytes": 291507617,
+      "records": 44203,
+      "snapshot_seconds": 0.873,
+      "total_records": 44203,
+      "total_seconds": 4.864,
+      "traversal_seconds": 3.976
+    },
+    "DISK_APPEND": {
+      "bytes_hashed": 291514212,
+      "newly_verified_records": 1,
+      "ordered_hash_digest": "2d43c949533b1eb12faadfaa3f5d075c347142a89d3d75239803d834e0ec6201",
+      "peak_rss_mib": 14.6,
+      "previous_verified_bytes": 291507617,
+      "records": 44204,
+      "snapshot_seconds": 1.266,
+      "total_records": 44204,
+      "total_seconds": 5.398,
+      "traversal_seconds": 4.115
+    },
+    "DISK_APPEND_REFERENCE": {
+      "ordered_hash_digest": "2d43c949533b1eb12faadfaa3f5d075c347142a89d3d75239803d834e0ec6201",
+      "peak_rss_mib": 14.6,
+      "records": 44204,
+      "snapshot_seconds": 12.579,
+      "total_seconds": 17.684,
+      "traversal_seconds": 5.092
+    },
+    "DISK_RESULT": {
+      "activation_authorized": false,
+      "estimate_below_15s": true,
+      "live_worker_heartbeat_verified": false,
+      "measured_work_plus_5s_sleep_estimate": 9.873,
+      "original_snapshot_seconds": 11.812,
+      "record_parity": true,
+      "target_snapshot_under_5s": true,
+      "worst_warm_snapshot_seconds": 1.093,
+      "worst_warm_with_traversal_seconds": 4.873
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import E08TradeAudit from './hilegaE08TradeAudit'
 import HilegaVwapAudit from './hilegaVwapAudit'
 import HilegaPcrAuditCard from './hilegaPcrContext'
 import { Fragment, useEffect, useMemo, useState } from 'react'
@@ -720,7 +721,57 @@ function directionalAuditChecks(r:HilegaAudit,reports:HilegaAudit[]):Directional
   return out
 }
 
-function Detail({r,reports,allowedUntil,origin,originRoute,displayKind,lifecycleIssue,displayDirection}:{r:HilegaAudit;reports:HilegaAudit[];allowedUntil?:string;origin?:string|null;originRoute?:string|null;displayKind:DisplayKind;lifecycleIssue?:string|null;displayDirection:'BULLISH'|'BEARISH'|null}){
+// Native E08 is keyed to the recorded directional trade, not to an option
+// lifecycle (which can be absent even when the native trade is being tracked).
+export function nativeE08AuditIdentity(r:HilegaAudit,reports:HilegaAudit[],origin:string|null|undefined,side:string,kind:DisplayKind):{positionId?:string;entryAt?:string} {
+  const native='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'
+  const entryName=side==='PE'?'ENTRY_BEARISH_ROUTE_B_STRUCTURAL':side==='CE'?'ENTRY_PATH1_ROUTE_A_CROSS_RSI50_ABOVE_WMA21':null
+  const exitName=side==='PE'?'STRUCTURAL_EXIT_BEARISH_RSI_CROSS_ABOVE_WMA21':'STRUCTURAL_EXIT_RSI_CROSS_BELOW_WMA21'
+  const recorded=(x:HilegaAudit)=>x.strategy?.strategy_id===native&&x.strategy?.audit_status==='PROCESSED'&&x.strategy?.reconstructed!==true
+  const instant=(v:unknown)=>typeof v==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(v)?Date.parse(v):NaN
+  const same=(a:unknown,b:unknown)=>Number.isFinite(instant(a))&&instant(a)===instant(b)
+  if(!entryName||!recorded(r)||!['ENTRY','ACTIVE','EXIT'].includes(kind))return {}
+  const boundary=kind==='ENTRY'?r.checkpoint:origin
+  const at=instant(boundary),now=instant(r.checkpoint)
+  if(!Number.isFinite(at)||!Number.isFinite(now)||at>now)return {}
+  if(kind==='ACTIVE'&&r.strategy?.owner_after!==(side==='CE'?'BULLISH':'BEARISH'))return {}
+  const day=(ms:number)=>new Date(ms+330*60_000).toISOString().slice(0,10)
+  if(day(at)!==day(now))return {}
+  const version=r.strategy?.strategy_version
+  if(typeof version!=='string'||!version)return {}
+  const ids=new Set<string>()
+  let verified=0,invalid=false
+  const take=(t:Record<string,any>)=>{
+    const times=[t.entry_time,t.details?.original_entry_time].filter(x=>x!=null)
+    if(!times.length||times.some(x=>!same(x,boundary))){invalid=true;return}
+    const keys=[t.native_trade_id,t.details?.native_trade_id].filter(x=>x!=null)
+    for(const id of keys){
+      if(typeof id!=='string'||!/^\d{4}-\d{2}-\d{2}-\d{3,}$/.test(id)||!id.startsWith(day(at)+'-')){invalid=true;return}
+      ids.add(id)
+    }
+    verified++
+  }
+  // An exit can identify its original owner even when the entry lies outside
+  // the loaded window. Never use a continuation candle as the entry boundary.
+  if(kind==='EXIT'){
+    const events=checkpointTransitions(r).filter(t=>t.event_type===exitName)
+    if(events.length!==1)return {}
+    take(events[0])
+  }
+  for(const row of [r,...reports]){
+    if(!recorded(row)||row.strategy?.strategy_version!==version||!same(row.checkpoint,boundary))continue
+    const events=checkpointTransitions(row).filter(t=>t.event_type===entryName)
+    if(events.length>1)invalid=true
+    for(const event of events)take(event)
+  }
+  if(invalid||!verified||ids.size>1)return {}
+  if(ids.size===1)return {positionId:[...ids][0]}
+  // Exact, side-qualified native boundary lookup is the only allowed fallback;
+  // the backend refuses ambiguous records. No option-timestamp approximation.
+  return {entryAt:new Date(at).toISOString()}
+}
+
+function Detail({r,reports,allowedUntil,origin,originRoute,displayKind,lifecycleIssue,displayDirection,liveMode}:{r:HilegaAudit;reports:HilegaAudit[];allowedUntil?:string;origin?:string|null;originRoute?:string|null;displayKind:DisplayKind;lifecycleIssue?:string|null;displayDirection:'BULLISH'|'BEARISH'|null;liveMode:boolean}){
   const cand=r.bar??{},ind=r.indicators??{},direction=displayDirection,side=direction===null?'UNVERIFIED':direction==='BEARISH'?'PE':'CE'
   const entry=checkpointTransitions(r).find(isEntry),exit=checkpointTransitions(r).find(isExit)
   const checks=r.conditions?.latest_strategy_audit===true || r.conditions?.authoritative_strategy_steps===true || String(r.strategy?.strategy_id??'')==='HILEGA_WMA_GAP_V2_REPLAY'
@@ -752,6 +803,7 @@ function Detail({r,reports,allowedUntil,origin,originRoute,displayKind,lifecycle
     <p>Expiry {val(r.option_candidate?.expiry)} · ATM {val(r.option_candidate?.atm)} · Lifecycle {val(r.option_lifecycle?.start?.status??r.option_candidate?.status)} · Entry boundary {clock(r.option_lifecycle?.start?.signal_boundary??r.option_candidate?.signal_boundary)}</p>
     {(r.option_lifecycle?.start?.issue??r.option_candidate?.issue)&&<p className="hd-muted"><b>Exact option data issue:</b> {val(r.option_lifecycle?.start?.issue??r.option_candidate?.issue)}</p>}
     <OptionTable r={r} allowedUntil={allowedUntil} displayKind={displayKind}/>
+    {liveMode&&direction!==null&&['ENTRY','ACTIVE','EXIT'].includes(displayKind)&&<E08TradeAudit {...(r.strategy?.strategy_id==='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'?nativeE08AuditIdentity(r,reports,origin,side,displayKind):{entryAt:r.option_lifecycle?.start?.signal_boundary??r.option_candidate?.signal_boundary})} side={side}/>}
     <details><summary>Recorded candidate selection and option-market snapshot</summary><pre>{json({candidate:r.option_candidate,snapshot:visibleSnapshot?r.option_market_snapshot:'Not yet available at selected candle'})}</pre></details>
     </>}
     <details><summary>Advanced diagnostic evidence (JSON)</summary><pre>{json({strategy:r.strategy,route_a:r.route_a,route_b:r.route_b,transitions:r.transitions})}</pre></details>
@@ -830,7 +882,7 @@ export default function HilegaDecisionTable({reports,mode,fetchDetail,visibleUnt
         const badge=k==='NONE'?'NO SIGNAL':k==='REVIEW'?'REVIEW REQUIRED':k==='REJECTED'?'REJECTED':displayDecisionText(k,row.displayDirection)
         const timing=candleTiming(r)
         return <Fragment key={auditKey(r)}><tr className={`hd-row hd-${k.toLowerCase()}`}><td><span style={{display:'block'}}>{timing.window}</span>{timing.processed&&<small style={{display:'block'}}>{timing.label==='recovered'?`recovered ${timing.processed}`:timing.processed}</small>}</td><td><strong>{shortRuleText(r,k,lifecycleIssue,row.displayDirection)}</strong>{row.entryReconstructed&&['ENTRY','ACTIVE','EXIT'].includes(k)&&<small style={{display:'block'}}>Underlying reference reconstructed · not a live option entry</small>}{lifecycleIssue&&<small className="hd-lifecycle-issue">{lifecycleIssue}</small>}</td><td><span className={color(niftyPoints)} style={{display:'block'}}>{niftyPoints===null?'—':`${niftyPoints>0?'+':''}${money(niftyPoints)} pts`}</span><small style={{display:'block'}}>O {money(r.bar?.open)} → C {money(r.bar?.close)}</small></td><td>{pathText(r,originRoute??undefined)}</td><td><span className={`hd-badge hd-${k.toLowerCase()}`}>{badge}</span></td><td><button aria-expanded={opened} aria-label={`Audit ${r.checkpoint}`} onClick={()=>void toggle(row)}>{opened?'Hide audit':'View audit ▾'}</button></td></tr>
-        {opened&&<tr className="hd-expanded"><td colSpan={6}>{loading&&!details[r.checkpoint]&&<p>Loading linked directional option lifecycle…</p>}<Detail r={report} displayDirection={row.displayDirection} reports={ordered} origin={origin} originRoute={originRoute} displayKind={k} lifecycleIssue={lifecycleIssue} allowedUntil={r.strategy?.decision_timestamp??candleBoundary(r.checkpoint)}/></td></tr>}
+        {opened&&<tr className="hd-expanded"><td colSpan={6}>{loading&&!details[r.checkpoint]&&<p>Loading linked directional option lifecycle…</p>}<Detail liveMode={mode==='LIVE'} r={report} displayDirection={row.displayDirection} reports={ordered} origin={origin} originRoute={originRoute} displayKind={k} lifecycleIssue={lifecycleIssue} allowedUntil={r.strategy?.decision_timestamp??candleBoundary(r.checkpoint)}/></td></tr>}
         </Fragment>
       })}
       {!filtered.length&&<tr><td colSpan={6}>{emptyMessage??'No recorded checkpoints for this selection.'}</td></tr>}

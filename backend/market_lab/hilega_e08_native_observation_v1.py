@@ -134,6 +134,7 @@ def replay_engine(engine, bars, minutes, observations, config=Config(True,"C")):
                 idx+=1
         if engine.active is not None:raise ValueError("REPLAY_SESSION_NOT_CLOSED")
         return dict(engine.result(),e08_events=events,e08_configuration=config.mode,
+                    e08_activation_points=float(config.activation), e08_trailing_distance_points=float(config.distance),
                     evidence_basis="EXPLICIT_TIMESTAMPED_SPOT_OBSERVATIONS",actual_option_fills=False)
     finally:store.close()
 

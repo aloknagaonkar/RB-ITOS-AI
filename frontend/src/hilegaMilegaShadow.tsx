@@ -12,6 +12,8 @@ import {overlayDirectionalTradeMarkers} from './hilegaDirectionalTradeMarkerOver
 import {augmentDirectionalRowsWithTrades,overlayDirectionalAuditReports} from './hilegaDirectionalAuditOverlay'
 import HilegaHistoricalReplay from './hilegaHistoricalReplay'
 import HilegaE08Workspace from './hilegaE08Workspace'
+import E08TradeAudit from './hilegaE08TradeAudit'
+import HilegaCombinedDecisionAudit,{useE08CombinedStatus} from './hilegaCombinedDecisionAudit'
 import HilegaUpstoxSandboxDashboard from './hilegaUpstoxSandboxDashboard'
 import './liveShadow.css'
 
@@ -257,10 +259,12 @@ function attachDirectionalTradeAuditMetadata(
 
 export default function HilegaMilegaShadow(){
   const [workspaceMode,setWorkspaceMode]=useState<'LIVE'|'HISTORICAL_REPLAY'>('LIVE')
+  const combinedStatus=useE08CombinedStatus(workspaceMode==='LIVE')
   const [status,setStatus]=useState<DirectionalStatus|null>(null)
   const [rows,setRows]=useState<AuditReport[]>([])
   const [dashboard,setDashboard]=useState<Dashboard|null>(null)
   const [expanded,setExpanded]=useState<string|null>(null)
+  const [expandedSide,setExpandedSide]=useState<string|null>(null)
   const [detail,setDetail]=useState<AuditReport|null>(null)
   const [auditLoading,setAuditLoading]=useState(false)
   const [error,setError]=useState('')
@@ -323,14 +327,14 @@ export default function HilegaMilegaShadow(){
   },[])
 
   useEffect(()=>{
-    if(!expanded)return
+    if(!expanded||expandedSide!=='CE')return
     let active=true
     const stop=startLivePolling(async()=>{
       try{const r=await getBullish<AuditReport>('/audit-detail?checkpoint='+encodeURIComponent(expanded));if(active)setDetail(r)}
       catch{/* Existing recorded detail stays visible; panel polling continues. */}
     },10000)
     return()=>{active=false;stop()}
-  },[expanded])
+  },[expanded,expandedSide])
 
   const activity=useMemo(()=>rows.filter(r=>r.transitions.length>0||(r.strategy.events_emitted||[]).length>0),[rows])
   const entries=useMemo(()=>activity.flatMap(r=>r.transitions.filter(isEntry).map(t=>({r,t}))),[activity])
@@ -347,8 +351,10 @@ export default function HilegaMilegaShadow(){
   const liveAuditRows=rows.filter(r=>auditDays.includes(sessionDay(r.checkpoint)))
 
 
-  const openTradeAudit=async(checkpoint:string)=>{
-    if(expanded===checkpoint){setExpanded(null);setDetail(null);return}
+  const openTradeAudit=async(checkpoint:string,side:string)=>{
+    if(expanded===checkpoint&&expandedSide===side){setExpanded(null);setDetail(null);return}
+    setExpandedSide(side)
+    if(side!=='CE'){setExpanded(checkpoint);setDetail(null);setAuditLoading(false);return}
     const cached=rows.find(r=>r.checkpoint===checkpoint)
     setExpanded(checkpoint);setDetail(cached??null);setAuditLoading(true)
     try{const response=await getBullish<AuditReport>('/audit-detail?checkpoint='+encodeURIComponent(checkpoint));setDetail(response);setError('')}
@@ -368,10 +374,17 @@ export default function HilegaMilegaShadow(){
 
   return <div className="shadow-page hilega-page">
     {modeSelector}
-    <HilegaE08Workspace/>
+    <section className="panel shadow-panel">
+      <div className="panel-heading"><div><h2>Hilega Live Shadow</h2>
+        <p>Existing entry rules and route-owned exits, with E08 20/20 spot trailing as an additional exit.</p></div>
+        <span className="pill teal">OBSERVATION ONLY</span></div>
+      <HilegaCombinedDecisionAudit poll={combinedStatus} reports={[]} primaryOnly/>
+    </section>
     {error&&<div className="banner error">{error}</div>}
 
-    <div className="shadow-safety"><b>Active strategy: {status?.selected_live_shadow_strategy??'Loading'}</b><span>{status?.strategy_version===BODY60_LIVE_VERSION?'v1.4 · Normal BODY60 + zone follow-up + old Hilega in-zone':'Structural exit · exit-first processing'}</span></div>
+    <details className="panel"><summary>Protected reference and option lifecycle data (not the active Hilega strategy)</summary>
+    <p>These records remain unchanged for the existing preparation and sandbox paths. They are not the live shadow owner or the E08 exit results.</p>
+    <div className="shadow-safety"><b>Native baseline audit: {status?.selected_live_shadow_strategy??'Loading'}</b><span>{status?.strategy_version===BODY60_LIVE_VERSION?'v1.4 · Normal BODY60 + zone follow-up + old Hilega in-zone':'Structural exit · exit-first processing'}</span></div>
     {['HILEGA_WMA_GAP_V2_LIVE_SHADOW','HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'].includes(status?.selected_live_shadow_strategy??'')&&<section className="panel">
       <h2>{status?.selected_live_shadow_strategy} · entry decision audit</h2>
       <HilegaStrategyRuleSummary version={status?.strategy_version}/>
@@ -398,7 +411,7 @@ export default function HilegaMilegaShadow(){
     </div>}
 
     <div className="shadow-metrics hilega-dashboard-summary">
-      <article><span>Trade owner</span><b>{words(status?.current.trade_owner??'NONE')}</b><small>Exclusive directional owner</small></article>
+      <article><span>Native baseline owner</span><b>{words(status?.current.trade_owner??'NONE')}</b><small>Exclusive directional owner</small></article>
       <article><span>Bullish state</span><b>{words(status?.current.bullish_state)}</b><small>Armed {status?.current.bullish_armed?'YES':'NO'}</small></article>
       <article><span>Bearish state</span><b>{words(status?.current.bearish_state)}</b><small>Armed {status?.current.bearish_armed?'YES':'NO'}</small></article>
       <article><span>Last accepted event</span><b>{latestAccepted(status)}</b><small>{dt(status?.latest_accepted_record?.event_time)}</small></article>
@@ -411,39 +424,21 @@ export default function HilegaMilegaShadow(){
       <div className="panel-heading"><div><h2>Active option shadow trade</h2><p>The existing trade view now supports bullish CE or bearish PE without changing the layout.</p></div><span className="pill teal">{activeTrades.length?`${activeTrades.length} ACTIVE`:'NO ACTIVE TRADE'}</span></div>
       {!dashboard?<div className="empty">Loading active trade…</div>:!activeTrades.length?<div className="empty">No active option shadow trade.</div>:<div className="hilega-ledger">
         {activeTrades.map(t=>{
-          const isOpen=expanded===t.signal_bar
+          const isOpen=expanded===t.signal_bar&&expandedSide===t.option_side
           const entryTime=firstLegTime(t,'entry_timestamp')
           const side=t.option_side
           return <article className="hilega-trade-card" key={`${t.direction}-${t.signal_bar}`}>
             <div className="hilega-trade-head"><div>
               <b>{words(t.direction)} · {side} · Signal candle {candleWindow(t.signal_bar)}</b> · {words(t.source)} <span className="shadow-stage">ACTIVE</span>
               <small>Session {sessionDay(t.signal_bar)} · Decision boundary {tm(t.signal_boundary??plusMinutes(t.signal_bar,5))} · {side} entry {tm(entryTime)} · Expiry {t.expiry??'—'} · ATM {num(t.atm,0)} · Signal NIFTY {num(t.signal_spot)}</small>
-            </div>{t.direction==='BULLISH'&&<button onClick={()=>void openTradeAudit(t.signal_bar)}>{isOpen?'Hide audit':'Audit ▾'}</button>}</div>
+            </div>{<button onClick={()=>void openTradeAudit(t.signal_bar,t.option_side)}>{isOpen?'Hide audit':'Audit ▾'}</button>}</div>
             <LiveTradeTotal trade={t} find={liveMarks.find}/>
             {t.issue&&<div className="hilega-dashboard-warning">Data limitation: {t.issue}</div>}
             {t.legs.length>0&&<div className="shadow-table-scroll"><table className="shadow-table hilega-economics-table"><thead><tr><th>{side}</th><th>Entry time</th><th>Entry premium</th><th>Latest premium</th><th>Current pts</th><th>Current %</th><th>Combined bias</th><th>MFE</th><th>MAE</th><LiveMarkHeaders/></tr></thead><tbody>{t.legs.map(l=><tr key={l.instrument_key}><td>{role(l.relation_to_atm)} · {num(l.strike,0)} {side}</td><td>{tm(l.entry_timestamp)}</td><td>{num(l.entry_open)}</td><LivePremiumCells leg={l} mark={liveMarks.find(t,l.instrument_key)}/><td>{strikeBias(activePcr,l.strike,l.instrument_key)}</td><td>{num(l.mfe_points)}</td><td>{num(l.mae_points)}</td><LiveMarkCells mark={liveMarks.find(t,l.instrument_key)}/></tr>)}</tbody></table></div>}
-            {isOpen&&<div className="hilega-inline-audit"><h3>Full detailed bullish audit · {t.signal_bar}</h3>{auditLoading&&<p>Refreshing detailed audit…</p>}{detail&&<AuditDetail r={detail}/>}</div>}
+            {isOpen&&<div className="hilega-inline-audit"><h3>{side} · Trade Audit Detail · {t.signal_bar}</h3>{side==='CE'&&<>{auditLoading&&<p>Refreshing detailed bullish audit…</p>}{detail&&detail.checkpoint===t.signal_bar&&<AuditDetail r={detail}/>}</>}<E08TradeAudit entryAt={t.signal_boundary} side={side}/></div>}
           </article>
         })}
       </div>}
-    </section>
-
-    <section className="panel shadow-panel">
-      <div className="panel-heading"><div><h2>Hilega candle-by-candle decision audit</h2>
-        <p>Today and the previous available session only. Older dates remain in historical replay.</p></div>
-        <span className="pill teal">LIVE · OBSERVATION ONLY</span></div>
-      <p>Sessions: {auditDays.join(" · ")} · {liveAuditRows.length} checkpoints</p>
-      <HilegaDecisionTable reports={liveAuditRows as HilegaAudit[]} mode="LIVE"
-        fetchDetail={async checkpoint=>{
-          const local=rows.find(r=>r.checkpoint===checkpoint)
-
-          if(local?.mode==='LIVE_DIRECTIONAL'){
-            return local as HilegaAudit
-          }
-
-          return detailedAudit(checkpoint)
-        }}
-        emptyMessage="No completed live strategy checkpoints available yet." />
     </section>
 
     <section className="panel shadow-panel">
@@ -452,7 +447,7 @@ export default function HilegaMilegaShadow(){
       {dashboard?.coverage_note&&<div className="hilega-dashboard-warning">{dashboard.coverage_note}</div>}
       {!dashboard?<div className="empty">Loading exited trades…</div>:!exitedTrades.length?<div className="empty">No exited option shadow trades for this session.</div>:<div className="hilega-ledger">
         {exitedTrades.map(t=>{
-          const isOpen=expanded===t.signal_bar
+          const isOpen=expanded===t.signal_bar&&expandedSide===t.option_side
           const entryTime=firstLegTime(t,'entry_timestamp')
           const exitTime=firstLegTime(t,'exit_timestamp')
           const side=t.option_side
@@ -460,15 +455,16 @@ export default function HilegaMilegaShadow(){
             <div className="hilega-trade-head"><div>
               <b>{words(t.direction)} · {side} · Signal candle {candleWindow(t.signal_bar)}</b> · {words(t.source)} <span className="shadow-stage">{words(t.status)}</span>
               <small>Session {sessionDay(t.signal_bar)} · Decision boundary {tm(t.signal_boundary??plusMinutes(t.signal_bar,5))} · {side} entry {tm(entryTime)} · {side} exit {tm(exitTime)} · Expiry {t.expiry??'—'} · ATM {num(t.atm,0)} · Signal NIFTY {num(t.signal_spot)} · Exit reason {words(t.exit_reason)}</small>
-            </div>{t.direction==='BULLISH'&&<button onClick={()=>void openTradeAudit(t.signal_bar)}>{isOpen?'Hide audit':'Audit ▾'}</button>}</div>
+            </div>{<button onClick={()=>void openTradeAudit(t.signal_bar,t.option_side)}>{isOpen?'Hide audit':'Audit ▾'}</button>}</div>
             {String(t.status).toUpperCase()==='PENDING_EXACT_EXIT'&&<div className="hilega-dashboard-warning">Underlying strategy has exited. Awaiting the exact causal {side} exit-minute OPEN at {tm(t.pending_exit_boundary)}. Realized premium points remain unavailable until exact prices are recorded.</div>}
             {t.issue&&<div className="hilega-dashboard-warning">Data limitation: {t.issue}</div>}
             {t.legs.length>0&&<div className="shadow-table-scroll"><table className="shadow-table hilega-economics-table"><thead><tr><th>{side}</th><th>Entry time</th><th>Entry premium</th><th>Exit time</th><th>Exit premium</th><th>Realized pts</th><th>Realized %</th><th>MFE</th><th>MAE</th></tr></thead><tbody>{t.legs.map(l=><tr key={l.instrument_key}><td>{role(l.relation_to_atm)} · {num(l.strike,0)} {side}</td><td>{tm(l.entry_timestamp)}</td><td>{num(l.entry_open)}</td><td>{tm(l.exit_timestamp)}</td><td>{num(l.exit_open)}</td><td className={l.realized_points==null?'':l.realized_points>=0?'positive':'negative'}>{signed(l.realized_points)}</td><td>{l.realized_return_pct==null?'—':`${signed(l.realized_return_pct)}%`}</td><td>{num(l.mfe_points)}</td><td>{num(l.mae_points)}</td></tr>)}</tbody></table></div>}
-            {isOpen&&t.direction==='BULLISH'&&<div className="hilega-inline-audit"><h3>Full detailed bullish audit · {t.signal_bar}</h3>{auditLoading&&<p>Refreshing detailed audit…</p>}{detail&&<AuditDetail r={detail}/>}</div>}
+            {isOpen&&<div className="hilega-inline-audit"><h3>{side} · Trade Audit Detail · {t.signal_bar}</h3>{side==='CE'&&<>{auditLoading&&<p>Refreshing detailed bullish audit…</p>}{detail&&detail.checkpoint===t.signal_bar&&<AuditDetail r={detail}/>}</>}<E08TradeAudit entryAt={t.signal_boundary} side={side}/></div>}
           </article>
         })}
       </div>}
     </section>
+    </details>
   </div>
 }
 

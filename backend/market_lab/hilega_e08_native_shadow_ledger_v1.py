@@ -11,9 +11,9 @@ from pathlib import Path
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from .hilega_e08_native_exit_candidate_v1 import NativeE08
+from .hilega_e08_native_exit_candidate_v1 import NativeE08, BOUNDARY_BLOCK_V1, boundary_policy as validate_boundary_policy
 from .hilega_e08_native_observation_v1 import ENTRY, EXIT, POLICY, VERSION
-from .hilega_e08_spot_trailing_v1 import REASON, positive, stamp
+from .hilega_e08_spot_trailing_v1 import BASELINE_PROFILE, profile_config, profile_details, REASON, positive, stamp
 
 IST = ZoneInfo("Asia/Kolkata")
 STRATEGY = "HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT"
@@ -54,7 +54,10 @@ class NativeShadowLedger:
     The baseline remains the entry source; this is not an independent entry
     recomputation or an option fill simulation.
     """
-    def __init__(self, path):
+    def __init__(self, path, *, profile=BASELINE_PROFILE, boundary_policy=BOUNDARY_BLOCK_V1):
+        profile_config(profile)
+        self.profile = profile
+        self.boundary_policy = validate_boundary_policy(boundary_policy)
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=5)
@@ -63,7 +66,7 @@ class NativeShadowLedger:
         self.db.execute("CREATE TABLE IF NOT EXISTS positions (id TEXT PRIMARY KEY, body TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY, body TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        self.tracker = NativeE08(enabled=True)
+        self.tracker = NativeE08(enabled=True, profile=profile)
         self.boundary = None
         try:
             self.verify()
@@ -140,6 +143,7 @@ class NativeShadowLedger:
             if price is not None:
                 p["modeled_points"] = str((positive(price)-positive(p["native_entry_price"])) *
                                           (1 if p["side"] == "CE" else -1))
+        if "boundary_deferred" in p:p["boundary_deferred"]=None
         self._update("BASELINE_EXIT", p, source=source)
         if self.tracker.position and self.tracker.position["trade_id"] == p["position_id"]:
             self.tracker.retire()
@@ -249,6 +253,8 @@ class NativeShadowLedger:
                        baseline_open=True, source_entry=source, entry_spot=None,
                        modeled_exit_timestamp=None, modeled_exit_price=None, modeled_points=None,
                        actual_exit_timestamp=None, exit_reason=None, observation_only=True, broker_orders_sent=False)
+            pos["e08_configuration"] = profile_details(self.profile)
+            if self.boundary_policy != BOUNDARY_BLOCK_V1:pos["boundary_policy"]=self.boundary_policy
             if fresh:
                 self.tracker.bind(dict(trade_id=pid, side=side, entry_time=boundary,
                                        entry_price=d["entry_price"]), at)
@@ -300,7 +306,8 @@ class NativeShadowLedger:
         if state and exchange <= stamp(state["last_at"]):
             return
         active = dict(trade_id=pos["position_id"], side=pos["side"], entry_time=pos["entry_at"])
-        request = self.tracker.tick(active, spot=ltpc["ltp"], exchange_at=exchange, received_at=at)
+        request, boundary_event = self.tracker.tick_for_boundary(active, spot=ltpc["ltp"], exchange_at=exchange, received_at=at,
+                                                                 boundary=self.boundary, policy=self.boundary_policy)
         if self.tracker.block_reason:
             self.block(self.tracker.block_reason)
             return
@@ -310,6 +317,8 @@ class NativeShadowLedger:
         pos.update({k:state[k] for k in ("entry_spot", "entry_spot_at", "last_at", "current_spot", "highest",
                                          "lowest", "mfe", "mae", "active", "trail")})
         pos.update(phase="OPEN", last_received_at=receipt.isoformat(), last_processed_at=at.isoformat())
+        if self.boundary_policy != BOUNDARY_BLOCK_V1:
+            pos["boundary_deferred"]=self.tracker.boundary_deferred
         if request is not None:
             # At/after a due but unprocessed candle boundary, the native exit
             # may already have priority. Never backdate a modeled E08 exit.
@@ -322,7 +331,8 @@ class NativeShadowLedger:
                        exit_fill_basis="FRESH_SPOT_TRIGGER_MODELED", intent=dict(trigger_at=request.trigger_at,
                        exchange_at=request.exchange_at, spot=request.spot), exit_evidence=vars(request))
         with self.db:
-            self._update("E08_MODELED_EXIT" if request else "SPOT_OBSERVATION", pos,
-                         received_at=receipt.isoformat(), processed_at=at.isoformat())
+            self._update("E08_MODELED_EXIT" if request else (boundary_event or "SPOT_OBSERVATION"), pos,
+                         received_at=receipt.isoformat(), processed_at=at.isoformat(),
+                         **({"boundary_event":boundary_event} if boundary_event else {}))
         if request:
             self.tracker.retire()

@@ -1,0 +1,21 @@
+{
+  "backend/market_lab/hilega_e08_historical_primary_v1.py": "2bb99b2b01c3ccb96b5c5508c912302f0fac1e647c78a30daf10b612711a4f25",
+  "backend/market_lab/hilega_e08_native_exit_candidate_v1.py": "66084a845988a1f48a4abc08d0ce1718fc9b39d8ff0ebb53b93b06fababe11b7",
+  "backend/market_lab/hilega_e08_native_observation_v1.py": "fce82c02b6e3ceab4bbe5a83c0ad753541557be7f78b0fc49505ee4b18815693",
+  "backend/market_lab/hilega_e08_native_shadow_ledger_v1.py": "f6e540eb6450838c95017c35697ebbc9b4733d5f3cfd0f0ad8ae9a2d9a822ae9",
+  "backend/market_lab/hilega_e08_shadow_api_v1.py": "704cf91f09612eba94b5ad0f05449921aa69be4d74df1ba7f212af9b9a49474b",
+  "backend/market_lab/hilega_e08_spot_trailing_v1.py": "68a3d025f1186e82274cdf4b9cbd847c9d36f04f7285adafa7e218516c3c7bc9",
+  "backend/market_lab/hilega_e08_trade_audit_v1.py": "3824b6f7f323316b16f4858b95d94a1def3faec676bdaaf6bff0842a38c736ff",
+  "backend/market_lab/hilega_three_minute_v1/hilega_combined_policy_v1.py": "06467ebfba1e75e43095e963038a3f053c5ab63bc73d4390bc7577203cc95457",
+  "frontend/src/hilegaCombinedDecisionAudit.tsx": "20db6fa3b89a9cd36d335dbce4b42501e27cabea3a4c61f6635013f9af6cfbbd",
+  "frontend/src/hilegaCombinedDecisionRows.ts": "902ab1d61a8e4c59aa9875bff68d808e9409e2b7ccec1f7695c48e64197bac59",
+  "frontend/src/hilegaDecisionTable.tsx": "f6d1a66dac2ee143e1f2114d31423f4b11eea51499830063d1862991734f2dae",
+  "frontend/src/hilegaDirectionalAuditOverlay.ts": "6a2e425462c497090d27e6eac3b00dcece5530e270c4b60aa601bc961af674b6",
+  "frontend/src/hilegaE08TradeAudit.tsx": "085979680d8ef29aaf5476b59b78d6a1e5e08111b26b2cf322b33e114d786a80",
+  "frontend/src/hilegaE08Workspace.tsx": "1dec3d5e16db0857a494055a85688ea4aff9eb83be9aab8691606a5b3c8e2b1b",
+  "frontend/src/hilegaHistoricalReplay.tsx": "e40b9ae04d29cdbee5a7a169a7a32872fcbe743c3064e456cf3c6610ad7790d0",
+  "frontend/src/hilegaHistoricalReplayRequest.ts": "dca583897e27d064522de30d44174c30bddd087d7ce6eb1bf53d2049bac130d2",
+  "frontend/src/hilegaMilegaShadow.tsx": "c49d1ad472b7bb0882accad8d5e50c0975715c2792a1238a84b5a4035d297f19",
+  "hilega_policy_live/e08_independent_feed_tap.py": "d3ade1644999a46dd0bfc0e1c89d07ed2b585ce3eb8ee7f7d91b027741296a23",
+  "hilega_policy_live/publisher.py": "16f8f8a5e12e7e3c815adf9b471f86a15867307ee6d6a320674df8b7579167a6"
+}
