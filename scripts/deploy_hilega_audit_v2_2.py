@@ -436,7 +436,12 @@ def stage_release(active,stage,data):
             if (target/path).exists():need(read_regular(target/path)==raw,'RELEASE_READER_ALREADY_DIFFERS')
             changed[path]=raw
     for rel,raw in changed.items():
-        dst=target/rel;dst.parent.mkdir(parents=True,exist_ok=True);dst.write_bytes(raw)
+        dst=target/rel;dst.parent.mkdir(parents=True,exist_ok=True)
+        # copy2 preserves immutable release file modes (often 0444).
+        # Replace the staged inode via its writable private parent directory;
+        # never chmod or write the original live release.
+        mode=(dst.stat().st_mode&0o777) if dst.exists() else 0o444
+        atomic_write(dst,raw,mode)
         manifest['files'][rel]=sha(raw)
     raw=json.dumps(manifest,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()+b'\n'
     (target/'RELEASE-MANIFEST.json').write_bytes(raw)
