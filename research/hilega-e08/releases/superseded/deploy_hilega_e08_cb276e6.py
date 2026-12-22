@@ -1,0 +1,695 @@
+#!/usr/bin/env python3
+"""Deploy qualified E08 matched-native-entry Live Shadow overlay only.
+
+Usage (as aloknagaonkar46, after 15:40 IST):
+    ~/RB-ITOS-AI/.venv/bin/python -I -B -u deploy_hilega_e08_cb276e6.py --apply
+
+Default --check stages/tests only. Never resumes the controller, generates an
+order, changes the sandbox or source worker, or restores an audit/database.
+"""
+import argparse
+import ast
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, time as clock, timezone
+from urllib.request import urlopen
+from zoneinfo import ZoneInfo
+
+BASE = "56438e223590eb4a468b9c290a0af62d8978194a"
+TARGET = "cb276e62194e846a0c0245abda439b89c4c9094f"
+TREE = "01226c8d912f17295f26ca0f79679da90806cd26"
+HEARTBEAT = "4d8bb0d8d38191e85d511177b1b69502179742def0c57c3969f722f19f664947"
+HEARTBEAT_PLAN = "e08-heartbeat-release-review.6lCpyOjv/deployment-prep.KX6GkhPA"
+MODEL = "E08_NATIVE_MATCHED_SHADOW_ONLY_V1"
+STRATEGY = "HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT"
+API = "hilega-api.service"
+NATIVE = "hilega-observation-analytics.service"
+COMP = "hilega-lifecycle-reference.service"
+SOURCE = "hilega-production-source-worker.service"
+PUB_UNIT = "hilega-policy-observer.service"
+IST = ZoneInfo("Asia/Kolkata")
+HTTP = "http://127.0.0.1:8123"
+MARKER = "config/hilega-e08-native-shadow.enabled"
+API_PATH = "/api/live-shadow/hilega-rsi-two-route/e08/native-shadow/status"
+PATHS = {
+    ".gitignore",
+    "backend/market_lab/hilega_e08_native_exit_candidate_v1.py",
+    "backend/market_lab/hilega_e08_native_shadow_ledger_v1.py",
+    "backend/market_lab/hilega_e08_publisher_adapter_v1.py",
+    "backend/market_lab/hilega_e08_shadow_api_v1.py",
+    "backend/market_lab/hilega_three_minute_v1/hilega_alignment_dual_exit_live_v1.py",
+    "backend/market_lab/hilega_three_minute_v1/hilega_combined_policy_v1.py",
+    "config/hilega-e08-native-shadow.enabled.example",
+    "frontend/src/hilegaE08Workspace.tsx",
+    "hilega_policy_live/publisher.py",
+    "research/hilega-e08/NATIVE_EXIT_REVIEW_20261217.md",
+    "research/hilega-e08/NATIVE_MATCHED_SHADOW_INTEGRATION_20261217.md",
+    "research/hilega-e08/tests/test_native_exit_candidate.py",
+    "research/hilega-e08/tests/test_native_shadow_ledger.py",
+}
+
+
+def need(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def safe_path(p):
+    need(p.is_absolute() and not any(a.is_symlink() for a in (p, *p.parents)),
+         "UNSAFE_OR_SYMLINK_PATH: " + str(p))
+
+
+def read(p):
+    safe_path(p)
+    need(p.is_file(), "REQUIRED_FILE_MISSING: " + str(p))
+    return p.read_bytes()
+
+
+def snapshot(p):
+    safe_path(p)
+    if not p.exists():
+        return None
+    return (read(p), stat.S_IMODE(p.stat().st_mode))
+
+
+def atomic(p, data, mode=0o600):
+    safe_path(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=p.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, p)
+        dfd = os.open(p.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def save(p, value):
+    atomic(p, (json.dumps(value, indent=2, sort_keys=True) + "\n").encode())
+
+
+def command(args, cwd=None, timeout=90, env=None, stream=False):
+    result = subprocess.run([str(x) for x in args], cwd=cwd, env=env,
+                            timeout=timeout, capture_output=not stream)
+    need(result.returncode == 0, "COMMAND_FAILED: " + str(args[:2]))
+    return result.stdout if not stream else b""
+
+
+def git(root, *args):
+    return command(["git", "-C", root, *args])
+
+
+def ctl(*args):
+    return command(["systemctl", "--user", *args]).decode().strip()
+
+
+def props(unit, *names):
+    args = ["show", unit]
+    for name in names:
+        args.extend(["-p", name])
+    return dict(line.split("=", 1) for line in ctl(*args).splitlines() if "=" in line)
+
+
+def service(unit):
+    return props(unit, "MainPID", "ActiveState", "SubState", "ActiveEnterTimestampMonotonic")
+
+
+def get(path, timeout=60):
+    with urlopen(HTTP + path, timeout=timeout) as r:
+        return json.load(r)
+
+
+def prefix(p, length=None):
+    safe_path(p)
+    if not p.exists():
+        need(length is None, "AUDIT_REMOVED")
+        return None
+    need(p.is_file(), "AUDIT_NOT_REGULAR")
+    with p.open("rb") as f:
+        fcntl.flock(f, fcntl.LOCK_SH)
+        before = os.fstat(f.fileno())
+        size = before.st_size if length is None else length
+        need(before.st_size >= size, "AUDIT_TRUNCATED")
+        digest = hashlib.sha256()
+        left = size
+        while left:
+            block = f.read(min(left, 1024 * 1024))
+            need(bool(block), "AUDIT_READ_INCOMPLETE")
+            digest.update(block)
+            left -= len(block)
+        after = os.fstat(f.fileno())
+        need(after.st_size >= size and (p.stat().st_dev, p.stat().st_ino) ==
+             (before.st_dev, before.st_ino), "AUDIT_REPLACED")
+        return {"bytes": size, "sha256": digest.hexdigest(),
+                "dev": before.st_dev, "ino": before.st_ino}
+
+
+def tree(root):
+    need(root.is_dir(), "FRONTEND_DIST_NOT_PRESENT")
+    out = {}
+    for p in root.rglob("*"):
+        need(not p.is_symlink(), "UNEXPECTED_FRONTEND_SYMLINK")
+        if p.is_file():
+            out[p.relative_to(root).as_posix()] = sha(read(p))
+    return out
+
+
+def stage_frontend(repo, backup, component_before, component_after):
+    """Reproduce the exact currently served UI before applying one component."""
+    live = tree(repo / "frontend/dist")
+    need("index.html" in live, "LIVE_FRONTEND_INDEX_ABSENT")
+    data = repo / "data/recovery"
+    options = []
+    # Previous E08 deployments may have built a custom UI in a receipt folder.
+    for prior in sorted(data.glob("e08-observation-*"), reverse=True):
+        for source in sorted(prior.glob("frontend-baseline-*")):
+            try:
+                if (source / "dist/index.html").is_file():
+                    built = tree(source / "dist")
+                    if built and all(live.get(k) == v for k, v in built.items()):
+                        options.append((source, None))
+            except (OSError, RuntimeError):
+                continue
+    options.append((repo / "frontend", None))
+    # Preserve direct-buy/custom UI source, if the live build came from it.
+    for receipt in sorted(data.glob("hilega-sandbox-direct-buy-*/receipt.json"), reverse=True):
+        try:
+            recorded = json.loads(read(receipt))
+            overlay = receipt.parent / "built-from/frontend/src/hilegaProductionWorkspace.tsx"
+            source = Path(recorded.get("frontend_source") or repo / "frontend").resolve()
+            if overlay.is_file() and source.is_dir() and source.is_relative_to(Path.home()):
+                options.append((source, overlay))
+        except (OSError, RuntimeError, ValueError, TypeError):
+            continue
+    seen = set()
+    for i, (source, override) in enumerate(options):
+        key = (str(source), str(override))
+        if key in seen:
+            continue
+        seen.add(key)
+        if len(seen) > 8:
+            break
+        if not source.is_dir():
+            continue
+        target = backup / ("frontend-baseline-" + str(i))
+        print("VERIFYING_FRONTEND_BASELINE:", source, flush=True)
+        shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(
+            "node_modules", "dist", ".git", "*.tsbuildinfo", ".env*"))
+        need(not any(p.is_symlink() for p in target.rglob("*")), "FRONTEND_SOURCE_SYMLINK")
+        if override:
+            atomic(target / "src/hilegaProductionWorkspace.tsx", read(override), 0o644)
+        component = target / "src/hilegaE08Workspace.tsx"
+        if not component.is_file() or read(component) != component_before:
+            print("FRONTEND_COMPONENT_BASELINE_MISMATCH", flush=True)
+            continue
+        try:
+            command(["nice", "-n", "10", "npm", "ci", "--no-audit", "--no-fund"],
+                    cwd=target, timeout=240, stream=True)
+            command(["nice", "-n", "10", "npm", "run", "build"],
+                    cwd=target, timeout=240, stream=True)
+        except (RuntimeError, subprocess.SubprocessError):
+            print("FRONTEND_BASELINE_BUILD_FAILED", flush=True)
+            continue
+        baseline = tree(target / "dist")
+        # Every current-build artifact must be identical; old retained hashed
+        # assets from earlier releases are allowed, never removed.
+        if not baseline or baseline.get("index.html") != live["index.html"] or any(
+                live.get(k) != v for k, v in baseline.items()):
+            print("FRONTEND_BASELINE_DIST_MISMATCH", flush=True)
+            continue
+        print("EXACT_CURRENT_FRONTEND_REPRODUCED", flush=True)
+        atomic(component, component_after, 0o644)
+        command(["nice", "-n", "10", "npm", "run", "build"],
+                cwd=target, timeout=240, stream=True)
+        return target / "dist", live
+    raise RuntimeError("DEPLOYED_FRONTEND_SOURCE_NOT_REPRODUCED_NO_LIVE_CHANGES")
+
+
+def pin_replace(source, old, new, variable):
+    def value(raw):
+        nodes = [n for n in ast.parse(raw).body if isinstance(n, ast.Assign)
+                 and any(isinstance(t, ast.Name) and t.id == variable for t in n.targets)]
+        need(len(nodes) == 1, "PIN_ASSIGNMENT_NOT_UNIQUE:" + variable)
+        return ast.literal_eval(nodes[0].value)
+    need(value(source) == old and source.count(old.encode()) == 1,
+         "OLD_PIN_MISMATCH:" + variable)
+    updated = source.replace(old.encode(), new.encode(), 1)
+    need(value(updated) == new, "NEW_PIN_MISMATCH")
+    return updated
+
+
+def companion_payload(repo, changes, python):
+    """Only update hash bindings in the current, already-verified read-only companion."""
+    pid = int(service(COMP)["MainPID"])
+    need(pid > 0, "REFERENCE_SERVICE_NOT_RUNNING")
+    proc = Path("/proc") / str(pid)
+    argv = [os.fsdecode(x) for x in (proc / "cmdline").read_bytes().split(b"\0") if x]
+    need((proc / "cwd").resolve() == repo and argv.count("--watch") == 1
+         and argv.count("--package") == 1 and argv.count("--repo") == 1,
+         "REFERENCE_PROCESS_IDENTITY_UNRECOGNIZED")
+    package = (repo / argv[argv.index("--package") + 1]).resolve()
+    need((repo / argv[argv.index("--repo") + 1]).resolve() == repo,
+         "REFERENCE_REPO_MISMATCH")
+    launchers = [(repo / a).resolve() for a in argv if Path(a).name == "lifecycle_reference_service.py"]
+    need(len(launchers) == 1 and package.is_relative_to(repo)
+         and launchers[0].is_relative_to(repo), "REFERENCE_PATH_MISMATCH")
+    launcher = launchers[0]
+    manifest, cli = package / "manifest.json", package / "cli.py"
+    old_manifest, old_cli, old_launcher = read(manifest), read(cli), read(launcher)
+    m = json.loads(old_manifest)
+    need(m["model"] == "HILEGA_OPERATIONAL_LIFECYCLE_PACKAGE_V1"
+         and m["production_execution_enabled"] is False
+         and m["order_actions_available"] is False, "REFERENCE_AUTHORITY_CHANGED")
+    for group, root in (("runtime", repo), ("modules", package)):
+        for name, digest in m[group].items():
+            rel = Path(name)
+            need(not rel.is_absolute() and ".." not in rel.parts,
+                 "REFERENCE_MANIFEST_PATH_INVALID")
+            need(sha(read(root / rel)) == digest, "REFERENCE_EXISTING_PIN_MISMATCH:" + name)
+    check = list(argv)
+    check[0] = str(python)
+    check[check.index("--watch")] = "--check"
+
+    def verify():
+        proof = json.loads(command(check, cwd=repo, timeout=90))
+        need(proof["status"] == "SERVICE_STARTUP_CHECK_PASS"
+             and proof["database_opened"] is False and proof["token_loaded"] is False
+             and proof["production_execution_enabled"] is False,
+             "REFERENCE_STARTUP_CHECK_FAILED")
+
+    verify()
+    touched = []
+    for target, (original, new) in changes.items():
+        rel = target.relative_to(repo).as_posix()
+        if rel in m["runtime"]:
+            need(original is not None and m["runtime"][rel] == sha(original[0]),
+                 "REFERENCE_PREVIOUS_BINDING_MISMATCH")
+            m["runtime"][rel] = sha(new)
+            touched.append(rel)
+        elif original is None and rel.startswith("backend/") and rel.endswith(".py"):
+            # New approved imports are covered by the successor hash map.
+            m["runtime"][rel] = sha(new)
+            touched.append(rel)
+    need(bool(touched), "REFERENCE_PIN_UPDATE_NOT_IDENTIFIED")
+    updated_manifest = (json.dumps(m, indent=2, sort_keys=True) + "\n").encode()
+    updated_cli = pin_replace(old_cli, sha(old_manifest), sha(updated_manifest), "EXPECTED_MANIFEST")
+    updated_launcher = pin_replace(old_launcher, sha(old_cli), sha(updated_cli), "CLI_SHA")
+    for path, updated in ((manifest, updated_manifest), (cli, updated_cli), (launcher, updated_launcher)):
+        need(path not in changes, "REFERENCE_TARGET_OVERLAP")
+        changes[path] = (snapshot(path), updated)
+    print("READ_ONLY_REFERENCE_HASH_PINS_UPDATED:", touched, flush=True)
+    return verify
+
+
+def run(apply):
+    home = Path.home()
+    need(home.name == "aloknagaonkar46" and os.getuid() != 0, "EXPECTED_VM_USER_REQUIRED")
+    repo = home / "RB-ITOS-AI"
+    qual = home / "RB-ITOS-AI-e08-qualification-cb276e6"
+    python = repo / ".venv/bin/python"
+    os.chdir(repo)
+    os.umask(0o077)
+    os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + os.environ["XDG_RUNTIME_DIR"] + "/bus"
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    lockfile = repo / ".hilega-closed-rollout.lock"
+    lock = os.open(lockfile, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(lock)
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+             and stat.S_IMODE(info.st_mode) & 0o077 == 0, "PRIVATE_LOCK_REQUIRED")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        need(datetime.now(IST).time() >= clock(15, 40), "WAIT_UNTIL_AFTER_MARKET_CLOSE")
+        need(git(repo, "rev-parse", "HEAD").decode().strip() == BASE, "PRODUCTION_BASE_CHANGED")
+        need(git(qual, "rev-parse", "HEAD").decode().strip() == TARGET
+             and git(qual, "rev-parse", "HEAD^{tree}").decode().strip() == TREE,
+             "QUALIFIED_COMMIT_OR_TREE_CHANGED")
+        marker = repo / MARKER
+        need(snapshot(marker) is None, "E08_ALREADY_ENABLED")
+        tx = json.loads(read(home / HEARTBEAT_PLAN / "TRANSACTION.json"))
+        need(tx["phase"] == "HEARTBEAT_DEPLOYMENT_PASS" and tx["release"] == HEARTBEAT
+             and tx["protected_services_unchanged"] is True
+             and tx["production_execution_enabled"] is False, "HEARTBEAT_DEPLOYMENT_NOT_VERIFIED")
+
+        backup = Path(tempfile.mkdtemp(prefix="e08-native-cutover.", dir=home))
+        print("REPORT_DIRECTORY:", backup, flush=True)
+        pyenv = dict(os.environ)
+        pyenv["PYTHONPATH"] = str(repo / "backend") + ":" + str(repo)
+        pyenv.pop("PYTHONOPTIMIZE", None)
+        observer_command = [str(python), str(repo / "scripts/hilega_policy_observer_service.py")]
+
+        def observer():
+            raw = command(observer_command + ["status"], cwd=repo, timeout=20).decode()
+            return json.loads(raw.split("\n", 1)[1])
+
+        def observe_healthy(expect_enabled=False):
+            s = observer()
+            supervisor = s.get("supervisor")
+            need(isinstance(supervisor, dict) and supervisor.get("child_pid") == s.get("pid")
+                 and int(s["pid"]) > 0 and s["observation_only"] is True
+                 and s["execution_enabled"] is False and s["status"] == "RUNNING",
+                 "POLICY_OBSERVER_IDENTITY_OR_STATE")
+            need(s.get("e08_shadow_error") is None and not s.get("config_missing"),
+                 "POLICY_OBSERVER_ERROR")
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(s["timestamp"])).total_seconds()
+            need(0 <= age <= 20, "POLICY_OBSERVER_STATUS_STALE")
+            if expect_enabled:
+                need(s.get("e08_native_shadow_attached") is True
+                     and s.get("e08_native_shadow_error") is None,
+                     "E08_NATIVE_OBSERVER_NOT_ATTACHED")
+            return s
+
+        def position_safety():
+            health = get("/api/health", timeout=15)
+            need(health.get("status") == "ok" and health.get("execution") == "not_enabled",
+                 "API_EXECUTION_MODE_MISMATCH")
+            live = get("/api/live-shadow/hilega-directional/status?fast=true")
+            need(live["observation_only"] is True and live["execution_enabled"] is False
+                 and live["paper_order_enabled"] is False
+                 and live["active_strategy_id"] == STRATEGY, "NATIVE_MODE_CHANGED")
+            need(live["current_session_ready"] is True
+                 and live["current_session_date"] == datetime.now(IST).date().isoformat()
+                 and live["current"]["trade_owner"] == "NONE", "NATIVE_OWNER_NOT_FLAT")
+            op = live["operational"]
+            need(op["cutoff"]["processed"] is True
+                 and op["directional"]["trade_owner"] == "NONE"
+                 and op["option_lifecycle"]["active_count"] == 0
+                 and op["option_lifecycle"]["pending_exit_count"] == 0,
+                 "SESSION_CUTOFF_OR_OPTION_LIFECYCLE_NOT_FLAT")
+            sandbox = get("/api/live-shadow/hilega-upstox-sandbox/dashboard")
+            need(sandbox["safety"]["sandbox_only"] is True
+                 and sandbox["safety"]["live_execution_enabled"] is False
+                 and not sandbox.get("active_trade") and not sandbox.get("active_trades")
+                 and not sandbox.get("pending_trades"), "SANDBOX_NOT_FLAT")
+            return {"native_strategy": live["strategy_version"], "native_owner": "NONE",
+                    "session": live["current_session_date"], "cutoff_processed": True,
+                    "sandbox_flat": True, "execution_enabled": False}
+
+        def controller(label):
+            result = subprocess.run([str(python), "-B", str(repo / "check-preparation-paused.py")],
+                                    cwd=repo, env=pyenv, capture_output=True, timeout=120)
+            evidence = json.loads(result.stdout)
+            save(backup / (label + ".json"), evidence)
+            need(evidence["process_identities_match"] is True
+                 and evidence["controller_mode"] == "PAUSED"
+                 and evidence["execution_route"] == "PREPARATION_ONLY"
+                 and not any(evidence["activity_counts"].values())
+                 and evidence["local_cash_reservation_count"] == 0
+                 and evidence["journal_prefix_matches"] is True
+                 and evidence["journal_tail_remaining_records"] == 0
+                 and evidence["bridge_health"]["production_execution_enabled"] is False,
+                 "PRODUCTION_CONTROLLER_UNSAFE")
+            need(result.returncode == 0 and evidence["status"] in
+                 {"PAUSED_SAFE_WAITING_FOR_FRESH_SOURCE", "PAUSED_SAFE_SOURCE_FRESH"}
+                 and evidence["bridge_health"]["pid"] == int(service(SOURCE)["MainPID"]),
+                 "PRODUCTION_HEARTBEAT_OR_IDENTITY_NOT_READY")
+            print(label, evidence["status"], flush=True)
+            return evidence
+
+        print("===== PRE-DEPLOYMENT SAFETY =====", flush=True)
+        version = position_safety()
+        controller("preparation-before")
+        need(service(PUB_UNIT)["ActiveState"] == "inactive", "UNEXPECTED_SYSTEMD_OBSERVER_MODE")
+        prior_observer = observe_healthy()
+        for unit in (API, NATIVE, COMP, SOURCE):
+            s = service(unit)
+            need(s["ActiveState"] == "active" and int(s["MainPID"]) > 0,
+                 "EXPECTED_SERVICE_NOT_RUNNING:" + unit)
+        print("NATIVE_AND_SANDBOX_FLAT", flush=True)
+
+        print("===== QUALIFIED SOURCE / TEST INTEGRITY =====", flush=True)
+        diff = git(qual, "diff", "--name-status", BASE, TARGET).decode().splitlines()
+        entries = dict((line.split("\t")[1], line.split("\t")[0]) for line in diff)
+        need(set(entries) == PATHS and set(entries.values()) <= {"M", "A"},
+             "UNEXPECTED_QUALIFIED_CHANGE_SET")
+        changes = {}
+        for name, kind in sorted(entries.items()):
+            path = repo / name
+            before = snapshot(path)
+            # Disallow unrelated staged edits on these specific paths only.
+            need(not git(repo, "diff", "--cached", "--name-only", "--", name).strip(),
+                 "INDEX_CHANGED:" + name)
+            if kind == "M":
+                need(before is not None and before[0] == git(qual, "show", BASE + ":" + name),
+                     "LIVE_SOURCE_DIVERGED:" + name)
+            else:
+                need(before is None, "NEW_FILE_ALREADY_EXISTS:" + name)
+            new = git(qual, "show", TARGET + ":" + name)
+            if name.endswith(".py"):
+                compile(new, name, "exec")
+            changes[path] = (before, new)
+
+        qenv = dict(pyenv, PYTHONPATH=str(qual / "backend") + ":" + str(qual))
+        command([str(python), "-B", "-m", "unittest", "discover",
+                 "-s", "research/hilega-e08/tests", "-v"], cwd=qual,
+                env=qenv, timeout=120, stream=True)
+
+        print("===== FRONTEND BASELINE AND BUILD =====", flush=True)
+        component = repo / "frontend/src/hilegaE08Workspace.tsx"
+        dist, old_dist = stage_frontend(repo, backup, changes[component][0][0],
+                                        changes[component][1])
+        need(tree(repo / "frontend/dist") == old_dist, "LIVE_FRONTEND_CHANGED_DURING_BUILD")
+        for name, digest in sorted(tree(dist).items()):
+            path = repo / "frontend/dist" / name
+            old = snapshot(path)
+            new = read(dist / name)
+            if old and sha(old[0]) == digest:
+                continue
+            need(old is None or name == "index.html", "EXISTING_HASHED_ASSET_COLLISION:"+name)
+            changes[path] = (old, new)
+
+        print("===== VERIFY REFERENCE SERVICE PIN SUCCESSOR =====", flush=True)
+        check_reference = companion_payload(repo, changes, python)
+        marker_bytes = changes[repo / (MARKER + ".example")][1]
+        need(marker_bytes == (MODEL + "\n").encode(), "MARKER_VALUE_MISMATCH")
+        changes[marker] = (None, marker_bytes)
+        units = (NATIVE, COMP, API)
+        allowed = set(units)
+        for unit in units:
+            dep = props(unit, "RequiredBy", "BoundBy", "ConsistsOf", "PropagatesStopTo")
+            for name in ("RequiredBy", "BoundBy", "ConsistsOf", "PropagatesStopTo"):
+                need(set(dep.get(name, "").split()) <= allowed,
+                     "UNEXPECTED_STOP_DEPENDENCY:" + unit + ":" + name)
+
+        (backup / "originals").mkdir(mode=0o700)
+        (backup / "candidate").mkdir(mode=0o700)
+        receipt = {}
+        for i, (path, (old, new)) in enumerate(changes.items()):
+            name = str(i)
+            if old is not None:
+                atomic(backup / "originals" / name, old[0])
+            atomic(backup / "candidate" / name, new)
+            receipt[str(path)] = {
+                "slot": name, "before": sha(old[0]) if old else None,
+                "mode": old[1] if old else None, "after": sha(new)}
+        save(backup / "PLAN.json", {"base": BASE, "qualified_commit": TARGET,
+             "tree": TREE, "files": receipt, "services_to_restart": list(units),
+             "policy_observer_restart": "existing_manual_supervisor",
+             "production_execution_enabled": False})
+        print("===== E08 RELEASE_STAGED =====", flush=True)
+        if not apply:
+            print("PREFLIGHT_AND_STAGE_PASS: no installed files or services changed")
+            return 0
+
+        need(datetime.now(IST).time() >= clock(15, 40), "MAINTENANCE_WINDOW_ENDED")
+        need(position_safety() == version, "POSITION_OR_STRATEGY_STATE_CHANGED")
+        controller("preparation-immediately-before")
+        prior_observer = observe_healthy()
+        need(service(PUB_UNIT)["ActiveState"] == "inactive", "OBSERVER_MANAGEMENT_CHANGED")
+        need(all(snapshot(p) == old for p, (old, _) in changes.items()), "LIVE_INPUT_CHANGED")
+
+        journal = repo / "data/live-observation/hilega-directional-v1/step-audit.jsonl"
+        original_journal = prefix(journal)
+        need(original_journal is not None, "NATIVE_JOURNAL_MISSING")
+        order_paths = [repo / r for r in (
+            "data/live-observation/hilega-upstox-sandbox-v1/live-control.json",
+            "data/live-observation/hilega-upstox-sandbox-v1/live-dispatch.jsonl",
+            "data/live-observation/hilega-upstox-sandbox-v2/control.json",
+            "data/live-observation/hilega-upstox-sandbox-v2/basket-events.jsonl",
+        )]
+        old_orders = {str(p): prefix(p) for p in order_paths}
+        names = {line.split()[0] for line in ctl(
+            "list-units", "--type=service", "--all", "--no-legend", "--plain",
+            "hilega-*.service").splitlines() if line.split() and line.split()[0].endswith(".service")}
+        protected = {u: service(u) for u in sorted(names - allowed)}
+        need(SOURCE in protected and "hilega-worker.service" in protected
+             and "hilega-upstox-sandbox.service" in protected, "PROTECTED_SERVICE_INVENTORY_INCOMPLETE")
+        save(backup / "protected-before.json", protected)
+        save(backup / "journal-before.json", {"native": original_journal, "sandbox": old_orders})
+        originals = {u: service(u) for u in units}
+
+        def protected_ok():
+            need({u: service(u) for u in protected} == protected, "PROTECTED_SERVICES_CHANGED")
+
+        def observer_stop():
+            command(observer_command + ["stop"], cwd=repo, timeout=30, stream=True)
+            need(observer().get("supervisor") is None, "OBSERVER_NOT_STOPPED")
+
+        def stop_services():
+            for unit in units:
+                if service(unit)["ActiveState"] != "inactive":
+                    ctl("stop", unit)
+                need(service(unit)["MainPID"] == "0", "SERVICE_NOT_STOPPED:" + unit)
+
+        def start_services():
+            for unit in reversed(units):
+                ctl("start", unit)
+                need(service(unit)["ActiveState"] == "active", "SERVICE_NOT_STARTED:" + unit)
+            command(observer_command + ["start"], cwd=repo, timeout=30, stream=True)
+
+        def check_journal():
+            need(prefix(journal, original_journal["bytes"]) == original_journal,
+                 "NATIVE_JOURNAL_ORIGINAL_PREFIX_CHANGED")
+            need({str(p): prefix(p) for p in order_paths} == old_orders,
+                 "SANDBOX_CONTROL_OR_ORDER_JOURNAL_CHANGED")
+
+        save(backup / "TRANSACTION.json", {"phase": "E08_CUTOVER_STARTING"})
+        changed = []
+        try:
+            print("===== STOP OBSERVATION / REFERENCE SERVICES ONLY =====", flush=True)
+            protected_ok()
+            observer_stop()
+            stop_services()
+            protected_ok()
+            check_journal()
+
+            print("===== INSTALL E08 REVIEWED FILES =====", flush=True)
+            # Add hashed assets first; replace index and enable marker last.
+            ordered = sorted(changes.items(), key=lambda item: (
+                item[0] == marker, item[0].name == "index.html", str(item[0])))
+            for path, (old, new) in ordered:
+                need(snapshot(path) == old, "CUTOVER_INPUT_CHANGED:" + str(path))
+                # Record before replacement; a failed fsync may follow replace.
+                changed.append(path)
+                atomic(path, new, old[1] if old else 0o644)
+                need(sha(read(path)) == sha(new), "INSTALLED_FILE_HASH_MISMATCH")
+            check_reference()
+            print("===== START OBSERVATION AND REFERENCE SERVICES =====", flush=True)
+            start_services()
+            deadline = time.monotonic() + 240
+            native_status = None
+            publisher = None
+            while time.monotonic() < deadline:
+                try:
+                    protected_ok()
+                    need(all(service(u)["ActiveState"] == "active"
+                             and int(service(u)["MainPID"]) > 0
+                             and service(u)["MainPID"] != originals[u]["MainPID"] for u in units),
+                         "OBSERVATION_PROCESS_NOT_REPLACED")
+                    publisher = observe_healthy(expect_enabled=True)
+                    need(publisher["pid"] != prior_observer["pid"], "OBSERVER_PID_NOT_REPLACED")
+                    native_status = get(API_PATH, timeout=15)
+                    need(native_status["model"] == MODEL and native_status["enabled"] is True
+                         and native_status["observation_only"] is True
+                         and native_status["execution_enabled"] is False
+                         and native_status["independent_entry_recomputation"] is False
+                         and native_status.get("collector_error") is None,
+                         "E08_SHADOW_API_CONTRACT_MISMATCH")
+                    need(native_status["status"] in
+                         {"RUNNING_MATCHED_NATIVE_SHADOW", "NOT_CONFIRMED_RUNNING"},
+                         "E08_LEDGER_NOT_READY")
+                    need(position_safety() == version, "POST_CUTOVER_POSITION_STATE_CHANGED")
+                    with urlopen(HTTP + "/", timeout=15) as r:
+                        need(r.read() == read(dist / "index.html"), "UI_INDEX_NOT_DEPLOYED")
+                    break
+                except (RuntimeError, OSError, ValueError, KeyError) as error:
+                    print("POST_CUTOVER_WAIT:", type(error).__name__, flush=True)
+                    time.sleep(3)
+            else:
+                raise RuntimeError("POST_CUTOVER_VERIFICATION_TIMEOUT")
+
+            # After-hours feed may be idle. Attachment and ledger are required;
+            # actual fresh spot/entry evidence must be qualified next session.
+            check_reference()
+            protected_ok()
+            check_journal()
+            controller("preparation-after")
+            check_journal()
+            protected_ok()
+            for path, (_, new) in changes.items():
+                need(sha(read(path)) == sha(new), "FINAL_FILE_CHANGED")
+            result = {"phase": "E08_LIVE_SHADOW_DEPLOYMENT_PASS",
+                      "qualified_commit": TARGET, "e08_enabled": True,
+                      "api_status": native_status["status"], "stream_connected": publisher["stream_connected"],
+                      "publisher_attached": True, "native_owner_mutation": False,
+                      "broker_execution_enabled": False, "controller_mode": "PAUSED",
+                      "production_source_worker_unchanged": True, "protected_services_unchanged": True,
+                      "original_native_journal_prefix_preserved": True,
+                      "sandbox_control_and_order_journals_unchanged": True,
+                      "first_fresh_live_capture_verified": False,
+                      "report_directory": str(backup)}
+            save(backup / "TRANSACTION.json", result)
+            print(json.dumps(result, indent=2), flush=True)
+            return 0
+        except BaseException as error:
+            print("E08_CUTOVER_FAILED:", str(error), flush=True)
+            try:
+                observer_stop()
+                stop_services()
+                # Never restore or delete any audit/ledger/database/offset.
+                for path in reversed(changed):
+                    old, new = changes[path]
+                    current = snapshot(path)
+                    if current == old:
+                        continue
+                    need(current is not None and sha(current[0]) == sha(new),
+                         "ROLLBACK_TARGET_CHANGED:" + str(path))
+                    if old is None:
+                        path.unlink()
+                    else:
+                        atomic(path, old[0], old[1])
+                need(snapshot(marker) is None, "E08_MARKER_REMAINS")
+                check_reference()
+                start_services()
+                protected_ok()
+                save(backup / "TRANSACTION.json", {"phase": "E08_PREVIOUS_BINDINGS_RESTORED",
+                     "failure": str(error), "service_start_requested": True})
+                print("E08_PREVIOUS_BINDINGS_RESTORED", flush=True)
+            except BaseException as rollback:
+                save(backup / "TRANSACTION.json", {"phase": "E08_ROLLBACK_REQUIRES_REVIEW",
+                     "failure": str(error), "rollback_failure": str(rollback)})
+                print("E08_ROLLBACK_REQUIRES_REVIEW:", str(rollback), flush=True)
+            return 1
+        finally:
+            print("REPORT_DIRECTORY:", backup, flush=True)
+    finally:
+        os.close(lock)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="Stage/check only (default)")
+    modes.add_argument("--apply", action="store_true", help="Execute qualified observation-only cutover")
+    args = parser.parse_args()
+    try:
+        return run(args.apply)
+    except (RuntimeError, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        print("E08_PREFLIGHT_BLOCKED:", str(error), flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
