@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from threading import RLock
+
+from .hilega_verified_audit_reader_v2_2 import VerifiedAuditReaderV22
+from .hilega_verified_audit_snapshot_v1 import JournalError
 
 from dotenv import dotenv_values
 from filelock import FileLock
@@ -72,6 +76,47 @@ class IntentStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, sort_keys=True, default=str) + "\n")
+
+
+# The basket worker constructs a new bridge on each poll. Retain one
+# process-local verified replay projection, never a durable source cursor.
+# A restart reconstructs it from a fully verified cold scan.
+_REPLAY_LOCK = RLock()
+_REPLAY_STATE = None
+
+
+def _projection(record):
+    # Retain precisely the inputs used by the unmodified bridge replay.
+    # All records (including non-events) retain their strategy marker so that
+    # open_trade_ids and legacy ignored-count behavior stay identical.
+    payload=record.get("payload") or {}
+    keys=("strategy_id", "strategy_version", "policy_id", "accepted_events",
+          "decision_timestamp", "bar_timestamp", "cutoff_timestamp",
+          "request_id", "trade_owner_after", "completed_at")
+    return {**{k:record[k] for k in ("stage","status","record_hash","sequence",
+                                   "checkpoint","event_time") if k in record},
+            "payload":{k:payload[k] for k in keys if k in payload}}
+
+
+class _ReplayState:
+    def __init__(self, key):
+        self.key=key
+        self.reader=VerifiedAuditReaderV22()
+        self.rows=[]
+
+
+def _sync_output(path):
+    # IntentStore.append closes each JSONL append. fsync the existing intent
+    # journal and its directory before acknowledging the in-memory reader.
+    # With no intents there is no durable effect to checkpoint.
+    if path.exists():
+        with path.open("rb") as handle:
+            os.fsync(handle.fileno())
+        fd=os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def _timestamp(record: dict[str, Any]) -> str:
@@ -169,151 +214,168 @@ class HilegaSandboxEventBridgeV1:
             raise BridgeError("HILEGA_SANDBOX_BRIDGE_OBSERVATION_ENABLED is not 1")
         if not self.config.source.exists():
             raise BridgeError(f"source audit does not exist: {self.config.source}")
-        from .hilega_verified_audit_snapshot_v1 import verified_snapshot, JournalError
-        try:
-            records = verified_snapshot(self.config.source)
-        except JournalError as exc:
-            raise BridgeError(f"source audit integrity failed: {exc}") from None
+        global _REPLAY_STATE
+        key=(str(self.config.source.absolute()),str(self.config.output.absolute()))
+        with _REPLAY_LOCK:
+            if _REPLAY_STATE is None or _REPLAY_STATE.key!=key:
+                _REPLAY_STATE=_ReplayState(key)
+            state=_REPLAY_STATE
+            try:
+                batch=state.reader.scan(self.config.source)
+            except JournalError as exc:
+                raise BridgeError(f"source audit integrity failed: {exc}") from None
+            try:
+                tail=[_projection(row) for row in batch.records]
+                records=state.rows+tail
+                with self.store.lock:
+                    result=self._replay(records)
+                    _sync_output(self.config.output)
+                    state.reader.commit(batch)
+                    state.rows=records
+                return result
+            except BaseException:
+                state.reader.discard(batch)
+                raise
 
-        with self.store.lock:
-            existing = self.store.rows()
-            existing_ids = {row["intent_id"] for row in existing}
-            # Reconstruct at each source position, never apply an old reset to
-            # the final state of a newer journal entry. Existing blocked rows
-            # remain immutable and cannot turn into executable intents.
-            existing_by_id = {r['intent_id']: r for r in existing}
-            active_by_strategy = {}
-            active = {}
-            written = 0
-            ignored = 0
-            blocked = 0
+    def _replay(self, records):
+        existing = self.store.rows()
+        existing_ids = {row["intent_id"] for row in existing}
+        # Reconstruct at each source position, never apply an old reset to
+        # the final state of a newer journal entry. Existing blocked rows
+        # remain immutable and cannot turn into executable intents.
+        existing_by_id = {r['intent_id']: r for r in existing}
+        active_by_strategy = {}
+        active = {}
+        written = 0
+        ignored = 0
+        blocked = 0
 
-            for record in records:
-                record_strategy = (record.get("payload") or {}).get("strategy_id") or "HILEGA_DIRECTIONAL_SHADOW_V1"
-                active = active_by_strategy.setdefault(record_strategy, {})
-                if record.get("stage") == "DIRECTIONAL_MANUAL_EXIT_RESET":
-                    reset_id = hashlib.sha256(f"{record['record_hash']}|MANUAL_RESET".encode()).hexdigest()
-                    if reset_id in existing_ids:
-                        saved = existing_by_id[reset_id]
-                        closed = set(saved.get('trade_ids') or [])
-                        for side in list(active):
-                            if active[side]['trade_id'] in closed:
-                                active.pop(side)
-                        continue
-                    request = self._verified_manual_reset(record, active)
-                    if request is None:
-                        continue
-                    row = {
-                        "model": MODEL, "intent_id": reset_id, "event_type": "RESET",
-                        "strategy_id": record_strategy, "decision": "STATE_RESET",
-                        "reason_code": "VERIFIED_MANUAL_EXIT_RESET",
-                        "request_id": request["request_id"],
-                        "trade_ids": request.get("trade_ids", []),
-                        "source_sequence": record.get("sequence"),
-                        "source_record_hash": record.get("record_hash"),
-                        "event_timestamp": (record.get("payload") or {}).get("completed_at"),
-                        "broker_called": False, "sandbox_order_sent": False,
-                        "live_order_sent": False, "observation_only": True,
-                    }
-                    self.store.append(row)
-                    existing_ids.add(reset_id)
+        for record in records:
+            record_strategy = (record.get("payload") or {}).get("strategy_id") or "HILEGA_DIRECTIONAL_SHADOW_V1"
+            active = active_by_strategy.setdefault(record_strategy, {})
+            if record.get("stage") == "DIRECTIONAL_MANUAL_EXIT_RESET":
+                reset_id = hashlib.sha256(f"{record['record_hash']}|MANUAL_RESET".encode()).hexdigest()
+                if reset_id in existing_ids:
+                    saved = existing_by_id[reset_id]
+                    closed = set(saved.get('trade_ids') or [])
                     for side in list(active):
-                        if active[side]["trade_id"] in set(request.get("trade_ids") or []):
+                        if active[side]['trade_id'] in closed:
                             active.pop(side)
-                    written += 1
                     continue
-                names = self._accepted_events(record)
-                if not names:
+                request = self._verified_manual_reset(record, active)
+                if request is None:
                     continue
-                if len(names) > 1 and not (record_strategy in {"HILEGA_WMA_GAP_V2_LIVE_SHADOW", "HILEGA_V2_ALIGNMENT_DUAL_EXIT", "HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT"} and len(names)==2 and sum(n in EXIT_EVENTS for n in names)==1 and sum(n in ENTRY_EVENTS for n in names)==1):
-                    raise BridgeError(f"ambiguous accepted execution events: {names}")
-                # Causal ordering within one record: SELL intent before BUY intent.
-                for name in sorted(names, key=lambda n: 0 if n in EXIT_EVENTS else 1):
-                    intent_id = hashlib.sha256(
-                        f"{record['record_hash']}|{name}".encode()
-                    ).hexdigest()
-                    if intent_id in existing_ids:
-                        saved = existing_by_id[intent_id]
-                        if saved.get('decision') == 'WOULD_SUBMIT':
-                            if saved['event_type'] == 'ENTRY':
-                                active[saved['direction']] = saved
-                            elif saved['event_type'] == 'EXIT':
-                                active.pop(saved['direction'], None)
-                        ignored += 1
-                        continue
+                row = {
+                    "model": MODEL, "intent_id": reset_id, "event_type": "RESET",
+                    "strategy_id": record_strategy, "decision": "STATE_RESET",
+                    "reason_code": "VERIFIED_MANUAL_EXIT_RESET",
+                    "request_id": request["request_id"],
+                    "trade_ids": request.get("trade_ids", []),
+                    "source_sequence": record.get("sequence"),
+                    "source_record_hash": record.get("record_hash"),
+                    "event_timestamp": (record.get("payload") or {}).get("completed_at"),
+                    "broker_called": False, "sandbox_order_sent": False,
+                    "live_order_sent": False, "observation_only": True,
+                }
+                self.store.append(row)
+                existing_ids.add(reset_id)
+                for side in list(active):
+                    if active[side]["trade_id"] in set(request.get("trade_ids") or []):
+                        active.pop(side)
+                written += 1
+                continue
+            names = self._accepted_events(record)
+            if not names:
+                continue
+            if len(names) > 1 and not (record_strategy in {"HILEGA_WMA_GAP_V2_LIVE_SHADOW", "HILEGA_V2_ALIGNMENT_DUAL_EXIT", "HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT"} and len(names)==2 and sum(n in EXIT_EVENTS for n in names)==1 and sum(n in ENTRY_EVENTS for n in names)==1):
+                raise BridgeError(f"ambiguous accepted execution events: {names}")
+            # Causal ordering within one record: SELL intent before BUY intent.
+            for name in sorted(names, key=lambda n: 0 if n in EXIT_EVENTS else 1):
+                intent_id = hashlib.sha256(
+                    f"{record['record_hash']}|{name}".encode()
+                ).hexdigest()
+                if intent_id in existing_ids:
+                    saved = existing_by_id[intent_id]
+                    if saved.get('decision') == 'WOULD_SUBMIT':
+                        if saved['event_type'] == 'ENTRY':
+                            active[saved['direction']] = saved
+                        elif saved['event_type'] == 'EXIT':
+                            active.pop(saved['direction'], None)
+                    ignored += 1
+                    continue
 
-                    direction = EVENT_DIRECTION[name]
-                    event_type = "ENTRY" if name in ENTRY_EVENTS else "EXIT"
-                    timestamp = _timestamp(record)
-                    open_trade = active.get(direction)
+                direction = EVENT_DIRECTION[name]
+                event_type = "ENTRY" if name in ENTRY_EVENTS else "EXIT"
+                timestamp = _timestamp(record)
+                open_trade = active.get(direction)
 
-                    if event_type == "ENTRY":
-                        if open_trade is not None:
-                            decision = "WOULD_NOT_SUBMIT"
-                            reason_code = "DIRECTION_ALREADY_OPEN"
-                            trade_id = open_trade["trade_id"]
-                            blocked += 1
-                        else:
-                            decision = "WOULD_SUBMIT"
-                            reason_code = "ACCEPTED_HILEGA_ENTRY"
-                            trade_id = _trade_id(direction, timestamp, record["record_hash"])
+                if event_type == "ENTRY":
+                    if open_trade is not None:
+                        decision = "WOULD_NOT_SUBMIT"
+                        reason_code = "DIRECTION_ALREADY_OPEN"
+                        trade_id = open_trade["trade_id"]
+                        blocked += 1
                     else:
-                        if open_trade is None:
-                            decision = "WOULD_NOT_SUBMIT"
-                            reason_code = "NO_OPEN_BRIDGE_TRADE"
-                            trade_id = None
-                            blocked += 1
-                        else:
-                            decision = "WOULD_SUBMIT"
-                            reason_code = "ACCEPTED_HILEGA_EXIT"
-                            trade_id = open_trade["trade_id"]
+                        decision = "WOULD_SUBMIT"
+                        reason_code = "ACCEPTED_HILEGA_ENTRY"
+                        trade_id = _trade_id(direction, timestamp, record["record_hash"])
+                else:
+                    if open_trade is None:
+                        decision = "WOULD_NOT_SUBMIT"
+                        reason_code = "NO_OPEN_BRIDGE_TRADE"
+                        trade_id = None
+                        blocked += 1
+                    else:
+                        decision = "WOULD_SUBMIT"
+                        reason_code = "ACCEPTED_HILEGA_EXIT"
+                        trade_id = open_trade["trade_id"]
 
-                    row = {
-                        "model": MODEL,
-                        "intent_id": intent_id,
-                        "event_id": f"HILEGA-AUDIT-{record['record_hash'][:24]}-{event_type}",
-                        "trade_id": trade_id,
-                        "event_type": event_type,
-                        "direction": direction,
-                        "option_type": "CE" if direction == "BULLISH" else "PE",
-                        "transaction_type": "BUY" if event_type == "ENTRY" else "SELL",
-                        "event_timestamp": timestamp,
-                        "source_event": name,
-                        "source_sequence": record.get("sequence"),
-                        "source_record_hash": record.get("record_hash"),
-                        "strategy_id": record_strategy,
-                        "strategy_version": (record.get("payload") or {}).get("strategy_version"),
-                        "policy_id": (record.get("payload") or {}).get("policy_id"),
-                        "decision": decision,
-                        "reason_code": reason_code,
-                        "quantity_policy": "ONE_DYNAMIC_BROKER_LOT",
-                        "broker_called": False,
-                        "sandbox_order_sent": False,
-                        "live_order_sent": False,
-                        "observation_only": True,
-                    }
-                    self.store.append(row)
-                    existing.append(row)
-                    existing_ids.add(intent_id)
-                    written += 1
-                    if decision == "WOULD_SUBMIT" and event_type == "ENTRY":
-                        active[direction] = row
-                    elif decision == "WOULD_SUBMIT" and event_type == "EXIT":
-                        active.pop(direction, None)
+                row = {
+                    "model": MODEL,
+                    "intent_id": intent_id,
+                    "event_id": f"HILEGA-AUDIT-{record['record_hash'][:24]}-{event_type}",
+                    "trade_id": trade_id,
+                    "event_type": event_type,
+                    "direction": direction,
+                    "option_type": "CE" if direction == "BULLISH" else "PE",
+                    "transaction_type": "BUY" if event_type == "ENTRY" else "SELL",
+                    "event_timestamp": timestamp,
+                    "source_event": name,
+                    "source_sequence": record.get("sequence"),
+                    "source_record_hash": record.get("record_hash"),
+                    "strategy_id": record_strategy,
+                    "strategy_version": (record.get("payload") or {}).get("strategy_version"),
+                    "policy_id": (record.get("payload") or {}).get("policy_id"),
+                    "decision": decision,
+                    "reason_code": reason_code,
+                    "quantity_policy": "ONE_DYNAMIC_BROKER_LOT",
+                    "broker_called": False,
+                    "sandbox_order_sent": False,
+                    "live_order_sent": False,
+                    "observation_only": True,
+                }
+                self.store.append(row)
+                existing.append(row)
+                existing_ids.add(intent_id)
+                written += 1
+                if decision == "WOULD_SUBMIT" and event_type == "ENTRY":
+                    active[direction] = row
+                elif decision == "WOULD_SUBMIT" and event_type == "EXIT":
+                    active.pop(direction, None)
 
-            return {
-                "model": MODEL,
-                "source_rows": len(records),
-                "written": written,
-                "idempotent_ignored": ignored,
-                "blocked": blocked,
-                "open_trade_ids": {key: row["trade_id"] for key, row in active.items()},
-                "broker_called": False,
-                "sandbox_order_sent": False,
-                "live_order_sent": False,
-                "observation_only": True,
-                "output": str(self.config.output),
-            }
+        return {
+            "model": MODEL,
+            "source_rows": len(records),
+            "written": written,
+            "idempotent_ignored": ignored,
+            "blocked": blocked,
+            "open_trade_ids": {key: row["trade_id"] for key, row in active.items()},
+            "broker_called": False,
+            "sandbox_order_sent": False,
+            "live_order_sent": False,
+            "observation_only": True,
+            "output": str(self.config.output),
+        }
 
 
 def main() -> int:
@@ -328,3 +390,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
