@@ -12,3 +12,6 @@ artifacts/
 *.egg-info/
 *.tsbuildinfo
 *.env*
+
+# Local-only E08 model activation marker
+/config/hilega-e08-native-shadow.enabled

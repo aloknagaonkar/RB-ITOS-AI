@@ -1,0 +1,91 @@
+{
+  "environment": "isolated review workspace; synthetic JSONL, not VM journal",
+  "measurements": {
+    "SYNTHETIC_FIXTURE": {
+      "bytes": 291507617,
+      "records": 44203,
+      "seconds": 14.512
+    },
+    "INPUT": {
+      "bytes": 291507617,
+      "synthetic": true
+    },
+    "FULL": {
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 1125.1,
+      "records": 44203,
+      "seconds": 18.247
+    },
+    "COLD_CACHE": {
+      "bytes_hashed": 291507617,
+      "cache_bytes": 225500980,
+      "newly_verified_records": 44203,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 1376.5,
+      "previous_verified_bytes": 0,
+      "records": 44203,
+      "seconds": 20.483,
+      "total_records": 44203
+    },
+    "WARM_1": {
+      "bytes_hashed": 291507617,
+      "cache_bytes": 225500980,
+      "newly_verified_records": 0,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 1376.5,
+      "previous_verified_bytes": 291507617,
+      "records": 44203,
+      "seconds": 4.279,
+      "total_records": 44203
+    },
+    "WARM_2": {
+      "bytes_hashed": 291507617,
+      "cache_bytes": 225500980,
+      "newly_verified_records": 0,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 1376.5,
+      "previous_verified_bytes": 291507617,
+      "records": 44203,
+      "seconds": 3.573,
+      "total_records": 44203
+    },
+    "WARM_3": {
+      "bytes_hashed": 291507617,
+      "cache_bytes": 225500980,
+      "newly_verified_records": 0,
+      "ordered_hash_digest": "2e5070dfb08ebbacd6b612f2957fa8cc1f7f6965d15db0e91d1fd1b1758a6d04",
+      "peak_rss_mib": 1376.5,
+      "previous_verified_bytes": 291507617,
+      "records": 44203,
+      "seconds": 3.022,
+      "total_records": 44203
+    },
+    "APPEND_ONE": {
+      "bytes_hashed": 291514212,
+      "cache_bytes": 225505280,
+      "newly_verified_records": 1,
+      "ordered_hash_digest": "2d43c949533b1eb12faadfaa3f5d075c347142a89d3d75239803d834e0ec6201",
+      "peak_rss_mib": 1376.5,
+      "previous_verified_bytes": 291507617,
+      "records": 44204,
+      "seconds": 2.918,
+      "total_records": 44204
+    },
+    "APPEND_FULL_REFERENCE": {
+      "ordered_hash_digest": "2d43c949533b1eb12faadfaa3f5d075c347142a89d3d75239803d834e0ec6201",
+      "peak_rss_mib": 1376.5,
+      "records": 44204,
+      "seconds": 16.064
+    },
+    "RESULT": {
+      "activation_authorized": false,
+      "full_seconds": 18.247,
+      "live_worker_heartbeat_verified": false,
+      "record_parity": true,
+      "speedup": 4.26,
+      "target_verifier_under_5s": true,
+      "verifier_plus_5s_sleep_estimate": 9.279,
+      "worst_warm_seconds": 4.279
+    }
+  }
+}

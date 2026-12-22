@@ -3,7 +3,10 @@ import HilegaDecisionTable,{type HilegaAudit} from './hilegaDecisionTable'
 import {overlayDirectionalAuditReports} from './hilegaDirectionalAuditOverlay'
 import HilegaDirectionalReplayTrades from './hilegaDirectionalReplayTrades'
 import HilegaReplayTradeLedger from './hilegaReplayTradeLedger'
+import HilegaCombinedDecisionAudit from './hilegaCombinedDecisionAudit'
+import type {Json} from './hilegaCombinedDecisionRows'
 import './hilegaHistoricalReplay.css'
+import {requestHistoricalReplay} from './hilegaHistoricalReplayRequest'
 
 type Session={
   session_date:string
@@ -36,10 +39,12 @@ export default function HilegaHistoricalReplay(){
   const loadSequence=useRef(0)
   const [sessions,setSessions]=useState<Session[]>([])
   const [selectedDate,setSelectedDate]=useState('')
-  const [strategyVersion,setStrategyVersion]=useState<'LIVE'|'CURRENT'|'V1'|'V2'|'V2_ALIGN'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'NORMAL60'|'NORMAL60FOLLOW'>('LIVE')
+  const [strategyVersion,setStrategyVersion]=useState<'LIVE'|'CURRENT'|'V1'|'V2'|'V2_ALIGN'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'ROUTE_ONLY'|'NORMAL60'|'NORMAL60FOLLOW'>('LIVE')
   const [data,setData]=useState<Response|null>(null)
+  const [combined,setCombined]=useState<Json|null>(null)
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
+  const [waitingReplay,setWaitingReplay]=useState(false)
   const [refreshing,setRefreshing]=useState(false)
   const [step,setStep]=useState(false)
   const [cursor,setCursor]=useState(0)
@@ -83,24 +88,43 @@ export default function HilegaHistoricalReplay(){
     return()=>{active=false;window.clearInterval(id)}
   },[])
 
-  useEffect(()=>{setData(null);setPlaying(false);setCursor(0);setError('')},[selectedDate])
+  useEffect(()=>{setData(null);setCombined(null);setPlaying(false);setCursor(0);setError('')},[selectedDate])
 
   async function load(){
     if(!selectedDate)return
     const sequence=++loadSequence.current
-    setBusy(true);setError('');setPlaying(false);setData(null);setCursor(0)
+    setBusy(true);setWaitingReplay(false);setError('');setPlaying(false);setData(null);setCombined(null);setCursor(0)
     try{
       const recorded=strategyVersion==='LIVE'
       const current=strategyVersion==='CURRENT'
       const frozen=strategyVersion==='PREVIOUS'
       const encoded=encodeURIComponent(selectedDate)
+      if(current||recorded){
+        const cr=await requestHistoricalReplay(`/api/live-shadow/hilega-rsi-two-route/e08/combined-history/session?session_date=${encoded}&mode=${current?'CURRENT':'RECORDED'}`,()=>sequence===loadSequence.current,()=>setWaitingReplay(true))
+        if(!cr)return
+        if(sequence===loadSequence.current)setWaitingReplay(false)
+        if(cr.ok){
+          const result=cr.body as Json
+          if(result.session!==selectedDate||result.historical_replay!==true||result.chain_verified!==true||result.decision_parity!==true||result.execution_enabled!==false)
+            throw new Error('Invalid or mismatched historical E08 replay evidence.')
+          if(sequence===loadSequence.current)setCombined(result)
+          return
+        }
+        const failure=cr.body
+        if(cr.status===429&&failure?.detail==='E08_REPLAY_BUSY')
+          throw new Error('Historical replay is still busy. Please select Reload session shortly; the evidence has not been rejected.')
+        if(!(recorded&&cr.status===404&&failure.detail==='NO_PRIMARY_RECORDED_SESSION'))
+          throw new Error(`E08 historical replay: ${failure.detail??'HTTP '+cr.status}. Select Live Recorded or Previous Strategy for dates without matching E08 evidence.`)
+        // Only dates that did not actually run the integrated primary
+        // strategy may use the preserved native live-recorded route.
+      }
       const comparison=strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'
-      const url=strategyVersion==='COMBINED13'
+      const url=strategyVersion==='ROUTE_ONLY'
+        ? `/api/live-shadow/hilega-rsi-two-route/current-session?session_date=${encoded}`
+        : strategyVersion==='COMBINED13'
         ? `/api/live-shadow/hilega-rsi-two-route/previous-combined-session?session_date=${encoded}`
         : comparison
         ? `/api/live-shadow/hilega-rsi-two-route/configuration-session?session_date=${encoded}&configuration=${strategyVersion==='NORMAL60'?'NORMAL_BODY60':'NORMAL_BODY60_FOLLOWUP'}`
-        : current
-        ? `/api/live-shadow/hilega-rsi-two-route/current-session?session_date=${encoded}`
         : frozen
         ? `/api/live-shadow/hilega-rsi-two-route/previous-session?session_date=${encoded}`
         : recorded
@@ -122,11 +146,12 @@ export default function HilegaHistoricalReplay(){
       }
       // Keep recorded strategy versions and the selected evidence source intact.
       if(sequence===loadSequence.current)setData(body)
-    }catch(e){if(sequence===loadSequence.current)setError(String(e))}finally{if(sequence===loadSequence.current)setBusy(false)}
+    }catch(e){if(sequence===loadSequence.current)setError(String(e))}finally{if(sequence===loadSequence.current){setBusy(false);setWaitingReplay(false)}}
   }
 
   useEffect(()=>{
     if(selectedDate)void load()
+    return()=>{++loadSequence.current}
   // A selected date is a complete replay request; no separate Load click is required.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[selectedDate,strategyVersion])
@@ -169,7 +194,7 @@ export default function HilegaHistoricalReplay(){
 
   return <section className="hime-replay" aria-label="Hilega historical replay">
     <h3>Hilega-Milega · Session Replay</h3>
-    <p>Live Recorded shows the strategy that actually ran on the selected date. Current Strategy (Replay) tests the installed combined strategy on a selected date. Previous Strategy retains the earlier Hilega, WMA-gap, legacy alignment and frozen RSI choices. Backtests never submit orders or relabel live history.</p>
+    <p>Live Recorded shows the strategy that actually ran on the selected date. Current Strategy (Replay) uses verified recorded E08 20/20 inputs for the same entry and exit engine. Dates without matching E08 evidence cannot be replayed with fabricated spot triggers. Previous Strategy retains route-owned exits without E08, the earlier Hilega, WMA-gap, legacy alignment and frozen RSI choices. Backtests never submit orders or relabel live history.</p>
 
     <div className="hime-controls">
       <label>Session date <select aria-label="Hilega historical session" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}>
@@ -178,12 +203,13 @@ export default function HilegaHistoricalReplay(){
           {s.session_date} · {s.evidence_level} · {s.source}{s.ce_available?' · CE':''}
         </option>)}
       </select></label>
-      <label>Strategy <select aria-label="Hilega historical strategy" value={['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)?'PREVIOUS':strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'LIVE'|'CURRENT'|'PREVIOUS')}>
+      <label>Strategy <select aria-label="Hilega historical strategy" value={['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','ROUTE_ONLY','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)?'PREVIOUS':strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'LIVE'|'CURRENT'|'PREVIOUS')}>
         <option value="LIVE">Live Recorded</option>
-        <option value="CURRENT">Current Strategy (Replay)</option>
+        <option value="CURRENT">Current Strategy (Replay) · E08 20/20</option>
         <option value="PREVIOUS">Previous Strategy</option>
       </select></label>
-      {['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)&&<label>Previous strategy <select aria-label="Previous Hilega strategy" value={strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'V1'|'V2'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'NORMAL60'|'NORMAL60FOLLOW')}>
+      {['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','ROUTE_ONLY','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)&&<label>Previous strategy <select aria-label="Previous Hilega strategy" value={strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'V1'|'V2'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'ROUTE_ONLY'|'NORMAL60'|'NORMAL60FOLLOW')}>
+        <option value="ROUTE_ONLY">Route-owned exits (without E08)</option>
         <option value="COMBINED13">Combined Hilega — previous live strategy (1.3.0)</option>
         <option value="NORMAL60">Normal-only BODY60 (comparison)</option>
         <option value="NORMAL60FOLLOW">Normal BODY60 + zone follow-up (comparison)</option>
@@ -193,9 +219,9 @@ export default function HilegaHistoricalReplay(){
         <option value="V2_ALIGN_LEGACY">Hilega alignment + dual exit (legacy)</option>
       </select></label>}
       {strategyVersion!=='LIVE'&&<label>Replay date <input aria-label="Historical replay date" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></label>}
-      {strategyVersion==='CURRENT'&&<span>Normal BODY60 + zone follow-up + old Hilega directional confirmation · route-owned exits</span>}
+      {strategyVersion==='CURRENT'&&<span>Existing entry and route exits + E08 20/20 · verified timestamped input ledger</span>}
       {strategyVersion==='PREVIOUS'&&<span>Reconstructed from local candles · preserved version 1.1.0</span>}
-      <button onClick={()=>void load()} disabled={!selectedDate||busy}>{busy?'Loading…':'Reload session'}</button>
+      <button onClick={()=>void load()} disabled={!selectedDate||busy}>{waitingReplay?'Waiting for replay…':busy?'Loading…':'Reload session'}</button>
       <button onClick={()=>void refreshSessions()} disabled={refreshing}>{refreshing?'Refreshing…':'Refresh sessions'}</button>
     </div>
 
@@ -206,7 +232,12 @@ export default function HilegaHistoricalReplay(){
       <span>Status: {selected.status}</span>
     </div>}
 
+    {waitingReplay&&<p role="status">Another verified replay is running. Waiting for its worker slot; retrying automatically.</p>}
     {error&&<p role="alert" className="hime-error">{error}</p>}
+
+    {combined&&<section className="panel">
+      <HilegaCombinedDecisionAudit key={selectedDate+'-'+strategyVersion} poll={{data:combined,err:''}} reports={[]} primaryOnly historical/>
+    </section>}
 
     {data&&<>
       <div className="hime-meta">
@@ -214,7 +245,7 @@ export default function HilegaHistoricalReplay(){
         <span>Loaded from: {data.source}</span>
         <span>Strategy: {data.strategy_version??strategyVersion}</span>
         <span>Evidence: {data.evidence_level}</span>
-        {(strategyVersion==='PREVIOUS'||strategyVersion==='COMBINED13'||strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'||strategyVersion==='CURRENT')&&<span>Inputs: {data.manifest?.input_basis??'LOCAL CANDLE CACHE'} · Warmup sessions: {data.manifest?.warmup_sessions??'see source manifest'}</span>}
+        {(strategyVersion==='PREVIOUS'||strategyVersion==='COMBINED13'||strategyVersion==='ROUTE_ONLY'||strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'||strategyVersion==='CURRENT')&&<span>Inputs: {data.manifest?.input_basis??'LOCAL CANDLE CACHE'} · Warmup sessions: {data.manifest?.warmup_sessions??'see source manifest'}</span>}
         <span>CE: {data.ce_available?'AVAILABLE':'NOT RECORDED'}</span>
         <span>Checkpoints: {reports.length}</span>
         <span>Audit chain: {data.audit_chain_ok===null?'N/A':data.audit_chain_ok?'PASS':'FAIL'}</span>
@@ -255,7 +286,7 @@ export default function HilegaHistoricalReplay(){
         </>}
       </div>
 
-      {(strategyVersion==='PREVIOUS'||strategyVersion==='COMBINED13'||strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'||strategyVersion==='CURRENT'||strategyVersion==='V2_ALIGN_LEGACY') ? <HilegaReplayTradeLedger data={data} visibleUntil={until}/> : <>
+      {(strategyVersion==='PREVIOUS'||strategyVersion==='COMBINED13'||strategyVersion==='ROUTE_ONLY'||strategyVersion==='NORMAL60'||strategyVersion==='NORMAL60FOLLOW'||strategyVersion==='CURRENT'||strategyVersion==='V2_ALIGN_LEGACY') ? <HilegaReplayTradeLedger data={data} visibleUntil={until}/> : <>
       {data?.source==='RECOVERED_HISTORICAL_REPLAY' ? <section className="panel"><h4>Recovered NIFTY trades · no option fills</h4><div style={{overflowX:'auto'}}><table><thead><tr><th>Direction</th><th>Signal candle</th><th>Decision</th><th>Entry time</th><th>Entry NIFTY</th><th>Exit candle</th><th>Exit NIFTY</th><th>Points</th><th>Canonical points</th></tr></thead><tbody>{((data as any).recovered_trades??[]).map((r:any)=><tr key={r.trade_id}><td>{r.direction}</td><td>{shortTime(r.entry_timestamp)}</td><td>{strategyVersion==='V1'?'ENTRY':r.candidate_decision}</td><td>{strategyVersion==='V1'?shortTime(r.entry_timestamp):r.candidate_entry_timestamp?shortTime(r.candidate_entry_timestamp):'—'}</td><td>{strategyVersion==='V1'?Number(r.entry_price).toFixed(2):r.candidate_entry_price==null?'—':Number(r.candidate_entry_price).toFixed(2)}</td><td>{shortTime(r.exit_timestamp)}</td><td>{Number(r.exit_price).toFixed(2)}</td><td>{strategyVersion==='V1'?Number(r.canonical_points).toFixed(2):r.candidate_points==null?'Not entered':Number(r.candidate_points).toFixed(2)}</td><td>{Number(r.canonical_points).toFixed(2)}</td></tr>)}</tbody></table></div><p>Denied V2 rows show the original canonical exit for comparison, not a V2 exit. Times are candle labels; no fees or slippage included.</p></section> : strategyVersion==='LIVE' ? <HilegaDirectionalReplayTrades sessionDate={selectedDate} /> : <p>Selected historical strategy: entries, exits and blocked signals are shown in the candle audit below.</p>}
 
       </>}

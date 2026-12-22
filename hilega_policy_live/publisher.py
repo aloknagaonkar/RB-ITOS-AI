@@ -164,10 +164,42 @@ class Publisher:
         self.e08_error = None
         self.e08_disconnect = threading.Event()
         self.e08_seen_drops = 0
+        self.native_e08 = None
+        self.native_e08_error = None
+        self.native_e08_failed = False
+        self.independent_feed_tap = None
+        self.independent_feed_error = None
+        self.independent_stream_epoch = 0
+        # Capture-only, optional IPC; never alter subscription or routing.
+        try:
+            tap_marker = ROOT/'config/hilega-e08-independent-feed.enabled'
+            if tap_marker.is_file():
+                from e08_independent_feed_tap import FeedTap, marker_session
+                tap_session = marker_session(tap_marker.read_bytes(), now())
+                if tap_session is not None:
+                    self.independent_feed_tap = FeedTap(session=tap_session)
+        except Exception as exc:
+            self.independent_feed_error = type(exc).__name__
+        # Separate flag, separate ledger: this path never changes native
+        # routing, strike observations, option lifecycles or broker intents.
+        if (ROOT/'config/hilega-e08-native-shadow.enabled').is_file():
+            try:
+                from market_lab.hilega_e08_native_shadow_ledger_v1 import (
+                    NativeShadowLedger, LEDGER, enabled as native_shadow_enabled)
+                if native_shadow_enabled(ROOT):
+                    from market_lab.hilega_e08_spot_trailing_v1 import configured_profile
+                    from market_lab.hilega_e08_native_exit_candidate_v1 import configured_boundary_policy
+                    self.native_e08 = NativeShadowLedger(ROOT / LEDGER, profile=configured_profile(ROOT),
+                                                         boundary_policy=configured_boundary_policy(ROOT))
+            except Exception as exc:
+                self.native_e08_error = type(exc).__name__
+                self.native_e08_failed = True
         if (ROOT/'config/hilega-e08-observation.enabled').is_file() and (ROOT/'config/hilega-e08-observation.enabled').read_bytes()==b'E08_OBSERVATION_ONLY_V1\n':
             try:
                 from market_lab.hilega_e08_publisher_adapter_v1 import PublisherE08
-                self.e08 = PublisherE08(ROOT/'data/live-observation/hilega-e08-v1')
+                from market_lab.hilega_e08_spot_trailing_v1 import configured_profile, profile_config
+                self.e08 = PublisherE08(ROOT/'data/live-observation/hilega-e08-v1',
+                                        profile_config(configured_profile(ROOT)))
             except Exception as exc:
                 self.e08_error = type(exc).__name__
 
@@ -180,6 +212,29 @@ class Publisher:
             try: self.e08.block('E08_OBSERVATION_ERROR')
             except Exception: pass
 
+    def native_e08_call(self, method, *args):
+        if self.native_e08 is None or self.native_e08_failed:
+            return
+        try:
+            getattr(self.native_e08, method)(*args)
+        except Exception as exc:
+            self.native_e08_error = type(exc).__name__
+            self.native_e08_failed = True
+            try:
+                self.native_e08.block('NATIVE_SHADOW_ERROR')
+            except Exception:
+                pass
+
+    def independent_tap_call(self, method, *args):
+        # The capture attachment cannot stop or delay native observation on
+        # receiver loss. No logging/REST/disk I/O is added to this call.
+        if self.independent_feed_tap is None:
+            return
+        try:
+            getattr(self.independent_feed_tap, method)(*args)
+        except Exception as exc:
+            self.independent_feed_error = type(exc).__name__
+
     def save(self):
         atomic(self.state_path, self.state)
 
@@ -189,7 +244,16 @@ class Publisher:
                config_missing=self.missing, stream_connected=self.connected,
                cached_instruments=len(self.cache), dropped_feed_messages=self.drops,
                pending_entries=len(self.state['pending']), e08_shadow_attached=self.e08 is not None,
-               e08_shadow_error=self.e08_error, **extra))
+               e08_shadow_error=self.e08_error,
+               e08_native_shadow_attached=self.native_e08 is not None and not self.native_e08_failed,
+               e08_native_shadow_error=self.native_e08_error,
+               e08_native_shadow_profile=(self.native_e08.profile if self.native_e08 is not None and not self.native_e08_failed else None),
+               e08_native_boundary_policy=(self.native_e08.boundary_policy if self.native_e08 is not None and not self.native_e08_failed else None),
+               e08_advisory_profile=(str(self.e08.observer.config.activation)+'/'+str(self.e08.observer.config.distance)
+                   if self.e08 is not None else None),
+               e08_independent_feed_capture=(self.independent_feed_tap.summary()
+                   if self.independent_feed_tap is not None else None),
+               e08_independent_feed_error=self.independent_feed_error, **extra))
 
     def prune(self):
         cutoff = now()-timedelta(hours=2)
@@ -223,7 +287,13 @@ class Publisher:
         self.streamer = upstox_client.MarketDataStreamerV3(upstox_client.ApiClient(cfg), [], 'full')
         def message(value):
             try:
-                self.messages.put_nowait(value)
+                # Record actual callback receipt; keep the existing cache
+                # timestamps unchanged and carry this only to the new ledger.
+                if self.independent_feed_tap is not None:
+                    item = (value, now(), self.independent_stream_epoch)
+                else:
+                    item = (value, now()) if self.native_e08 is not None else value
+                self.messages.put_nowait(item)
             except queue.Full:
                 self.drops += 1
         self.streamer.on('message', message)
@@ -234,26 +304,38 @@ class Publisher:
         self.streamer.connect()
 
     def stream_open(self):
+        self.independent_stream_epoch += 1
         self.connected = True
         self.subscribed = set()
 
     def stream_closed(self):
         self.connected = False
+        self.independent_stream_epoch += 1
         self.e08_disconnect.set()
         # Tick data remains timestamped and expires; no synthetic heartbeat marks.
 
     def drain(self):
+        if self.independent_feed_tap is not None:
+            self.independent_tap_call('status',now(),self.independent_stream_epoch,self.connected,self.drops)
         if self.e08_disconnect.is_set():
             self.e08_disconnect.clear()
             self.e08_call('block','SPOT_STREAM_DISCONNECTED')
+            self.native_e08_call('block','SPOT_STREAM_DISCONNECTED')
         if self.drops != self.e08_seen_drops:
             self.e08_seen_drops = self.drops
             self.e08_call('block','SPOT_QUEUE_DROP')
+            self.native_e08_call('block','SPOT_QUEUE_DROP')
         for _ in range(2048):
             try:
                 raw = self.messages.get_nowait()
             except queue.Empty:
                 break
+            receipt = None
+            message_epoch = None
+            if isinstance(raw, tuple) and len(raw) == 3:
+                raw, receipt, message_epoch = raw
+            elif isinstance(raw, tuple) and len(raw) == 2:
+                raw, receipt = raw
             message = json.loads(raw) if isinstance(raw, str) else raw
             if not isinstance(message, dict) or message.get('currentTs') is None:
                 continue
@@ -263,7 +345,15 @@ class Publisher:
             if at > now()+timedelta(seconds=1):
                 continue
             for key, feed in (message.get('feeds') or {}).items():
-                if key == UNDERLYING: self.e08_call('tick',feed,now())
+                if key == UNDERLYING:
+                    if self.independent_feed_tap is not None:
+                        self.independent_tap_call('spot',feed,receipt,now(),message_epoch,
+                            self.independent_stream_epoch,self.connected,self.drops)
+                    self.e08_call('tick',feed,now())
+                    if self.e08_disconnect.is_set() or self.drops != self.e08_seen_drops:
+                        self.native_e08_call('block','SPOT_STREAM_INTERRUPTED_DURING_DRAIN')
+                    elif receipt is not None and self.connected:
+                        self.native_e08_call('tick',feed,receipt,now())
                 old = self.cache.get(key)
                 if old and stamp(old['at']) > at:
                     continue
@@ -278,7 +368,7 @@ class Publisher:
         for (raw,) in self.store.db.execute('SELECT frame FROM state WHERE is_open=1'):
             keys.update(r['instrument_key'] for r in json.loads(raw)['top5'])
         keys.update(display_keys(self))
-        if self.e08 is not None: keys.add(UNDERLYING)
+        if self.e08 is not None or (self.native_e08 is not None and not self.native_e08_failed): keys.add(UNDERLYING)
         additions = keys-self.subscribed
         removed = self.subscribed-keys
         if additions:
@@ -318,7 +408,8 @@ class Publisher:
         from native_routing import on_row
         current=now()
         result=on_row(self, row, current=current)
-        self.e08_call('audit',row,current)
+        self.e08_call('audit',row,current,now())
+        self.native_e08_call('audit',row,now(), self.connected and not self.e08_disconnect.is_set() and self.drops == self.e08_seen_drops)
         return result
 
     def request_exit(self, direction, at, reason):
@@ -427,6 +518,7 @@ class Publisher:
                     self.drain()
                     publish_active_marks(self)
                     self.read_audit()
+                    self.native_e08_call('sweep',now())
                     self.prepare_entries()
                     if self.streamer:
                         self.subscribe()
@@ -436,6 +528,7 @@ class Publisher:
                         self.report('CONFIGURATION_REQUIRED' if self.missing else 'RUNNING')
                         self.last_report = time.monotonic()
                 except Exception as exc:
+                    self.native_e08_call('block','PUBLISHER_DATA_OR_ROUTING_ERROR')
                     # Never log tokens, authorized WebSocket URLs or SDK errors.
                     message = str(exc)
                     code = message if isinstance(exc,ValueError) and message.replace('_','').isalpha() and message.isupper() else None
@@ -449,6 +542,17 @@ class Publisher:
             self.save()
             self.store.close()
             self.e08_call('close')
+            if self.native_e08 is not None:
+                try:
+                    self.native_e08.block('PUBLISHER_STOPPED')
+                except Exception:
+                    pass
+                try:
+                    self.native_e08.close()
+                except Exception:
+                    pass
+            if self.independent_feed_tap is not None:
+                self.independent_tap_call('close')
             self.report('STOPPED')
 
 

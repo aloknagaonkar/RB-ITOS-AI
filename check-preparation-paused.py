@@ -21,6 +21,12 @@ repo = Path.cwd().resolve()
 sys.path.insert(0, str(repo / "hilega-production-application-deployment"))
 from managed_processes import inspect as inventory
 
+# Verify the journal before reading current process identities, controller
+# state, cursor and heartbeat. Never measure a pre-verification heartbeat
+# against a post-verification clock.
+journal = repo / "data/live-observation/hilega-directional-v1/step-audit.jsonl"
+records = list(verified_records(journal))
+
 maintenance = json.loads((
     repo / "backups/hilega-preparation-activation-cvtlkibq/maintenance.json"
 ).read_text())
@@ -73,8 +79,6 @@ try:
 finally:
     db.close()
 
-journal = repo / "data/live-observation/hilega-directional-v1/step-audit.jsonl"
-records = list(verified_records(journal))
 sequence = cursor["sequence"]
 prefix_matches = (
     cursor["path"] == str(journal.resolve())

@@ -9,9 +9,9 @@ from decimal import Decimal
 root=Path(__file__).resolve().parent
 backend=root/"backend" if (root/"backend").is_dir() else root.parents[1]/"backend"
 sys.path.insert(0,str(backend))
-from market_lab.hilega_e08_spot_trailing_v1 import Store,Config,stamp,number,positive
-def trade(candidate,mode,db,max_age):
-    c=candidate; pid=c["id"]; cfg=Config(mode!="A",mode,max_age_seconds=str(max_age))
+from market_lab.hilega_e08_spot_trailing_v1 import Store,Config,stamp,number,positive,profile_config,profile_details,BASELINE_PROFILE
+def trade(candidate,mode,db,max_age,profile=BASELINE_PROFILE):
+    c=candidate; pid=c["id"]; base=profile_config(profile,enabled=mode!="A",mode=mode); cfg=Config(base.enabled,base.mode,activation=base.activation,distance=base.distance,max_age_seconds=str(max_age))
     e=stamp(c["entry_at"]); q=c["quantity"]
     if type(q) is not int or q<=0:raise ValueError("INVALID_QUANTITY")
     buy=positive(c["option_entry_fill"]); cost=number(c["roundtrip_cost_rupees"])
@@ -46,7 +46,8 @@ def metrics(rows):
     for p in vals:equity+=p;peak=max(peak,equity);dd=max(dd,peak-equity)
     win=sum(p>0 for p in vals); gross=sum(p for p in vals if p>0); loss=-sum(p for p in vals if p<0)
     return dict(trades=len(vals),wins=win,losses=sum(p<0 for p in vals),win_rate=100*win/len(vals) if vals else None,net_pnl=float(sum(vals)),profit_factor=float(gross/loss) if loss else None,closed_trade_max_drawdown=float(dd),nifty_points=sum(r["nifty_points"] for r in rows),peak_profit_sum=sum(r["peak_pnl"] for r in rows),giveback_sum=sum(r["giveback"] for r in rows))
-def run(data,out):
+def run(data,out,profile=BASELINE_PROFILE):
+    profile_config(profile)
     out.mkdir(parents=True,exist_ok=False)
     candidates=sorted(data["candidates"],key=lambda c:stamp(c["entry_at"]))
     if not candidates or len({c["id"] for c in candidates})!=len(candidates):raise ValueError("EMPTY_OR_DUPLICATE_CANDIDATES")
@@ -63,7 +64,7 @@ def run(data,out):
                     for c in candidates:
                         if kind=="matched" and c["id"] not in selected:continue
                         if kind!="matched" and last is not None and stamp(c["entry_at"])<last:continue
-                        r=trade(c,mode,db,data.get("max_age_seconds",5));rows.append(r);last=stamp(r["exit_at"])
+                        r=trade(c,mode,db,data.get("max_age_seconds",5),profile);rows.append(r);last=stamp(r["exit_at"])
                 finally:db.close()
             if mode=="A":
                 reference=data["baseline_reference"]
@@ -81,6 +82,6 @@ def run(data,out):
             with (out/(name+"_daily.csv")).open("w") as f:
                 w=csv.DictWriter(f,fieldnames=list(daily[0]) if daily else ["day"]);w.writeheader();w.writerows(daily)
             results[name]=metrics(rows)
-    (out/"summary.json").write_text(json.dumps(dict(status="FROZEN_CANDIDATE_REPLAY_ONLY",results=results),indent=2))
+    (out/"summary.json").write_text(json.dumps(dict(status="FROZEN_CANDIDATE_REPLAY_ONLY",e08_configuration=profile_details(profile),results=results),indent=2))
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("--input",type=Path,required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args();run(json.loads(a.input.read_text()),a.output)
+    p=argparse.ArgumentParser();p.add_argument("--input",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--profile",choices=("40/20","20/20"),default=BASELINE_PROFILE);a=p.parse_args();run(json.loads(a.input.read_text()),a.output,a.profile)
