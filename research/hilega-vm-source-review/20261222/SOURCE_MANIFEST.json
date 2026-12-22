@@ -1,0 +1,322 @@
+{
+  "baseline_commit": "56438e223590eb4a468b9c290a0af62d8978194a",
+  "file_count": 34,
+  "format": "HILEGA_VM_SOURCE_REVIEW_V1",
+  "foundation_commit": "e00b9af568274d7584b667107f1ca27cbad1c11e",
+  "foundation_tree": "f9580406c813bee654310ff0c56ef425f6eee05d",
+  "publication_authorized_by_export": false,
+  "runtime_data_included": false,
+  "scope": {
+    "EARLIER_E08_ARTIFACT_REVIEW": 17,
+    "LIFECYCLE_BRIDGE_REVIEW": 4,
+    "OI_RESEARCH": 13
+  },
+  "sources": [
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "2cce431a777328bd4115b4052bf1091040ce8690",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_acceptance_regression_v8g1.py",
+      "published_path": "run_oi_acceptance_regression_v8g1.py",
+      "sha256": "91125ca45a841956d4b53a3c3cf849b347ad877949990763122b02524fbed5ad",
+      "size_bytes": 5325
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "887d43ce1fc5b5db19a941ef792fadb6c55db56b",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_controlled_acceptance_v8g2.py",
+      "published_path": "run_oi_controlled_acceptance_v8g2.py",
+      "sha256": "6646222dac355fb2d16f6b0b72ab40845c30320cc8faed38da55f13c5ba7634f",
+      "size_bytes": 9079
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "f4ca69a2d6b80841b6fbf17ced07bdf00c5a03b4",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_controlled_execution_v8g5_variants.py",
+      "published_path": "run_oi_controlled_execution_v8g5_variants.py",
+      "sha256": "f2ff0f2bd4aaaf4b1dd92d2a2d926fea73ee175a74f899d3c203b7dc4c97fa3f",
+      "size_bytes": 6173
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "303c095b694d99177deeafc395edfdf9a4560cee",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_execution_attribution_v8c.py",
+      "published_path": "run_oi_execution_attribution_v8c.py",
+      "sha256": "d023930ecb2bde2b8f65323157993a2c7651a96f51dab15a5b0654da089318ef",
+      "size_bytes": 11302
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "0db8e55470f073a101606f8fdf37008fe99e80d8",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_execution_parity_v8a.py",
+      "published_path": "run_oi_execution_parity_v8a.py",
+      "sha256": "c68a69e9e1be1a0ae629977906ddc84f5a0967ad30a0fc586a3e0a243d2eff52",
+      "size_bytes": 32438
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "5ee9dfeb0d7ba5bdb3365760ce5f082d4637d7bc",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_execution_parity_v8b.py",
+      "published_path": "run_oi_execution_parity_v8b.py",
+      "sha256": "7e344a14b78e046eff4baaf6d769bbc3e44c3c30023d85f35630aa33f1a6c490",
+      "size_bytes": 9660
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "13db2a4ece05d61e4a2996658cabfd29d665e348",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_execution_parity_v8b2.py",
+      "published_path": "run_oi_execution_parity_v8b2.py",
+      "sha256": "8f17486c51de2bdf6e9575318517799955e46e102ade360c68b6fb374e8de6ab",
+      "size_bytes": 11011
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "1f21b411419ec65a0aa3d0f2b7d6f1fbe68c2271",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_monthly_download_v22.py",
+      "published_path": "run_oi_monthly_download_v22.py",
+      "sha256": "5f1231e847bc976fcbe85eea85aa65b095f8f68bdb00828298f226956ff7cd23",
+      "size_bytes": 11901
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "77bd172f878c8d43d0390b23394f01e47617bb6c",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_monthly_strike_planner_v2.py",
+      "published_path": "run_oi_monthly_strike_planner_v2.py",
+      "sha256": "7d5a8cf852af8977f977c185712d3c706650eb035a740980e0bfc2417575ff73",
+      "size_bytes": 5104
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "71efc9eec654debae9798f09ee5744a711426736",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_multiday_download_v2.py",
+      "published_path": "run_oi_multiday_download_v2.py",
+      "sha256": "6d394bf80d24ec3d563e8e5a0bf37f889102c37c2452ac003294d89bdd572007",
+      "size_bytes": 8840
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "67289a489df3f96cbd81fe50f540963bf0b79487",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_native_portfolio_v8g9.py",
+      "published_path": "run_oi_native_portfolio_v8g9.py",
+      "sha256": "7da023a10df9201af27c3055e64558f1587c39df43e584af32892665ce62bff3",
+      "size_bytes": 11170
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "0e446c312dc72de645f1a11226ee565d8f73f833",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_overnight_acquisition_v1.py",
+      "published_path": "run_oi_overnight_acquisition_v1.py",
+      "sha256": "2a4f47b24b3e8e08047c1ff88790d34be452f9c152bb3b80257e19e7195eee5e",
+      "size_bytes": 8168
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "46af6c4e3e0d1e3fe5a031a06f752d43d2a9212e",
+      "group": "OI_RESEARCH",
+      "path": "run_oi_pdf_monthly_acquisition_v1.py",
+      "published_path": "run_oi_pdf_monthly_acquisition_v1.py",
+      "sha256": "84ea20d0c88199b6c1e69a0a3530ef43690c13cc4b69d3ff4a88e74a6957a338",
+      "size_bytes": 15750
+    },
+    {
+      "foundation_blob": "72445f2a832ac2d4a852f441ebed79c661e76ba7",
+      "git_blob_sha": "52ff481f2d9c1c80ae8ab267214bef7d9afa4a33",
+      "group": "LIFECYCLE_BRIDGE_REVIEW",
+      "path": "hilega-operational-lifecycle-tools-6cexrur_/cli.py",
+      "published_path": "research/hilega-vm-source-review/20261222/lifecycle-binding-snapshot/hilega-operational-lifecycle-tools-6cexrur_/cli.py",
+      "sha256": "e3fc9c4cc2712b04afe1dd894b2ea278c15e9c4a62a132ba0567e024eb8e410b",
+      "size_bytes": 3888
+    },
+    {
+      "foundation_blob": "43edd7e453bf10f70baf0c17856de591ca3d900c",
+      "git_blob_sha": "a8e03038e4727c54d6bedd26a50f6ee274c39235",
+      "group": "LIFECYCLE_BRIDGE_REVIEW",
+      "path": "hilega-operational-lifecycle-tools-6cexrur_/manifest.json",
+      "published_path": "research/hilega-vm-source-review/20261222/lifecycle-binding-snapshot/hilega-operational-lifecycle-tools-6cexrur_/manifest.json",
+      "sha256": "a24bbf8b02513620ab180c8c2cc05a1f07581f36e2db9100aa060c300f9e8fc6",
+      "size_bytes": 61706
+    },
+    {
+      "foundation_blob": "92dff639eca8735c1b293bd8f7a4a5363c9f5e42",
+      "git_blob_sha": "3cbf134db82555f7fcbd342d0744408b38f0ce28",
+      "group": "LIFECYCLE_BRIDGE_REVIEW",
+      "path": "hilega-reference-service-stage-yup3_wr1/lifecycle_reference_service.py",
+      "published_path": "research/hilega-vm-source-review/20261222/lifecycle-binding-snapshot/hilega-reference-service-stage-yup3_wr1/lifecycle_reference_service.py",
+      "sha256": "4588c7551c5c878c25280efa4542360079baa97cea38d0f9576bee0ac343b89e",
+      "size_bytes": 4423
+    },
+    {
+      "foundation_blob": "45631efcb595edcaf19935798bc06bb52727164c",
+      "git_blob_sha": "6cc6fc2ca792e3f51b33f27150974e8a8f0006d8",
+      "group": "LIFECYCLE_BRIDGE_REVIEW",
+      "path": "scripts/hilega_production_simulator_bridge.py",
+      "published_path": "research/hilega-vm-source-review/20261222/lifecycle-binding-snapshot/scripts/hilega_production_simulator_bridge.py",
+      "sha256": "818fbc28b297f79b59479612141b3f7658267e3436ef564e38f3b8ab60c1040a",
+      "size_bytes": 1691
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "fe3d8fdcab2d72e3af81052a54a18afd41832465",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_cb276e6.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_cb276e6.py",
+      "sha256": "128dda53cb6b8e140dfd1ad489b5e28efd7048738b0a69cf7726b0f354a6437e",
+      "size_bytes": 33732
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "5af959bdb4386de3b983939a19f6e9df271d81a6",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_cb276e6_v2.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_cb276e6_v2.py",
+      "sha256": "3eb943738b45735d4db6973f401310a5811f9424e3f0308c0ed2e5167c8b6d97",
+      "size_bytes": 37586
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "9bfa0dd374ab88d9271032e71e25fbf5089cb182",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_deferred_live_late_premarket_v4.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_deferred_live_late_premarket_v4.py",
+      "sha256": "a484ee55a00ff785d733c613bcc9cda9ea682e667ea7110cb87a9071b108c2bd",
+      "size_bytes": 582216
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "a3e9e9a6ba06ef36a5626e4b255ba40a3a533d64",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_deferred_live_two_phase_v3.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_deferred_live_two_phase_v3.py",
+      "sha256": "7cafa272c0df2dfc59dce921a7e97a4ab5d186adc49ff6ebe8030d43d9f92321",
+      "size_bytes": 580783
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "924d351e6bcf174b56a713064f55a6899bc97c9e",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_deferred_live_v2.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_deferred_live_v2.py",
+      "sha256": "58f7183e486c81a51fa371e4c52826a4ba9c3619e64a06749f44dabab8e81506",
+      "size_bytes": 568729
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "76833284542d19635471226b7168240fc0fc58e6",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_deferred_live_v5.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_deferred_live_v5.py",
+      "sha256": "54a57d6f4aa91305bd0b58537e93f963b9ea8dc57d855681cef423a0a4fd0867",
+      "size_bytes": 582216
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "b0822e29d2e6ed520990538b8f778bbc2af9036d",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_deferred_live_v6.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_deferred_live_v6.py",
+      "sha256": "3a751bfe84b56150d4d3987362468480e74fdaa6aae19d59c8f3681c2712e165",
+      "size_bytes": 596608
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "0a93719a66e554ba89c09472995a00be3a3ab363",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_historical_replay_v1.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_historical_replay_v1.py",
+      "sha256": "a3ba95ef1795637b2c05487023c109e565cd69b08506afd353779586b1c41661",
+      "size_bytes": 121336
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "87f5a2206840af011acbf98eca04c3088fb14225",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_single_strategy_20261222_v1.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_single_strategy_20261222_v1.py",
+      "sha256": "596e312dcdddcc3ad1b5c0dfae06c2f026ab4770ba2422387b062a5a72d0db75",
+      "size_bytes": 98623
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "bf1680379b60af64c6973f94f6bc5833977e0f55",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "deploy_hilega_e08_single_strategy_immediate_v2.py",
+      "published_path": "research/hilega-e08/releases/superseded/deploy_hilega_e08_single_strategy_immediate_v2.py",
+      "sha256": "1265a243570100560e073aafd9e248b56ec83cc0779bf01c5cb328cc53704a89",
+      "size_bytes": 129878
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "9b79f63764d7f38d69e7e16b88e5bb7e3f69021c",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "qualify_hilega_e08_deferred_exit_v2.py",
+      "published_path": "research/hilega-e08/releases/superseded/qualify_hilega_e08_deferred_exit_v2.py",
+      "sha256": "a4dadcf7f8907acb8890625f0973009a5d9c3761e71624ca3ce5432d2cf24ea5",
+      "size_bytes": 132386
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "277422a9a953d00b4fd1d7040ed5455914a243d2",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "qualify_hilega_e08_feed_audit_repair_v1.py",
+      "published_path": "research/hilega-e08/releases/superseded/qualify_hilega_e08_feed_audit_repair_v1.py",
+      "sha256": "b55539518ff0e83ed49ff1336eaea3b5bdabee499281a9036d582c20ab541307",
+      "size_bytes": 60442
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "dfdfe850e8ff71779578eb3fc6e4c617a2e68c80",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "qualify_hilega_e08_single_strategy_v1.py",
+      "published_path": "research/hilega-e08/releases/superseded/qualify_hilega_e08_single_strategy_v1.py",
+      "sha256": "68d4d0e02d2f161e89be7a702aa491c13871cf9213695cc600fbdea1e4f716ba",
+      "size_bytes": 413949
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "a2e41b3340b3c739a9381e95ea2660c8d9e2bbd5",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "qualify_hilega_e08_single_strategy_v2.py",
+      "published_path": "research/hilega-e08/releases/superseded/qualify_hilega_e08_single_strategy_v2.py",
+      "sha256": "5261fe700271e6056f3e72df4a5bcf25fa37a6cd37a5811c1539e8a668bad2ab",
+      "size_bytes": 415623
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "66d949058fc39d4662053891c6b5aea41373a2fc",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "recover_hilega_premarket_20261218.py",
+      "published_path": "research/hilega-e08/releases/superseded/recover_hilega_premarket_20261218.py",
+      "sha256": "43ac510d822f25ec1b6a7db9dca6b066804d60563d6ec3a082c12bf61242002f",
+      "size_bytes": 25431
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "cbbf2e36daf281ef0cfcadf3ff2f37ce3a3f0c5d",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "start_hilega_e08_20_20_validation_v1.py",
+      "published_path": "research/hilega-e08/releases/superseded/start_hilega_e08_20_20_validation_v1.py",
+      "sha256": "a08e7e5978a1fb6c178703ee477de9a0fdf5b4b8325f59086f360b805f9ae36c",
+      "size_bytes": 307862
+    },
+    {
+      "foundation_blob": null,
+      "git_blob_sha": "eb005c49a981c9d6774fb46cab55a5349957d652",
+      "group": "EARLIER_E08_ARTIFACT_REVIEW",
+      "path": "start_hilega_e08_20_20_validation_v2.py",
+      "published_path": "research/hilega-e08/releases/superseded/start_hilega_e08_20_20_validation_v2.py",
+      "sha256": "568e9c2a15c30ba98bf8064f2b5eaf52d278b1c98082b0b424d4eb5c061a385c",
+      "size_bytes": 335459
+    }
+  ]
+}
