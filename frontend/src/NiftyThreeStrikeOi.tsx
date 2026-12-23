@@ -4,10 +4,12 @@ import './niftyThreeStrikeOi.css'
 
 type Nullable = number | null
 type Strike = { strike: number; call_chg: Nullable; put_chg: Nullable; verdict: string; net_chg?: Nullable; net_oi?: Nullable; call_volume?: Nullable; put_volume?: Nullable }
-type Wall = { strike: number; oi: number; change: Nullable; distance: number; status: string }
+type Wall = { strike: number; oi: number; change: Nullable; distance: number; status: string; role?: string }
 type Signal = { direction: string; score: number; label: string }
 type Advice = { action: string; confidence: string | null; reason: string; strike?: number; side?: string; ltp?: number; stop?: number; target?: number }
-type Snapshot = { time: string; observed_at: string; observation_id: number; expiry: string; spot: number; base: number; selected: Strike[]; ladder: Strike[]; support: Wall[]; resistance: Wall[]; call_change: Nullable; put_change: Nullable; difference: Nullable; change: Nullable; pcr: Nullable; signal: Signal | null; bases: number[]; recommendations: Record<'ITM' | 'ATM', Advice> }
+type Gate = {status: string; label: string; detail: string}
+type Commentary = {signal_hit: boolean; cricket_badge_type: string; cricket_badge: string; cricket_score: string; direction: string|null; gates_passed_count: number; gate_1_level: Gate; gate_2_signal: Gate; gate_3_oi_reaction: Gate; candle_execution_guide: {stage_badge:string; target_candle_window:string; chart_rule:string; execution_action:string; candle_close_verified:boolean}; market_range_details:string; bullish_next_step:string; bearish_next_step:string; why_trade_decision:string; table_note:string}
+type Snapshot = { time: string; observed_at: string; observation_id: number; expiry: string; spot: number; base: number; selected: Strike[]; ladder: Strike[]; support: Wall[]; resistance: Wall[]; call_change: Nullable; put_change: Nullable; difference: Nullable; change: Nullable; pcr: Nullable; signal: Signal | null; bases: number[]; recommendations: Record<'ITM' | 'ATM', Advice>; market_commentary?: Commentary; market_commentary_atm?: Commentary; table_note?: string; cricket_score?: string; candle_action?: string }
 type Data = { date: string; base: number | null; status: string; latest: Snapshot | null; rows: Snapshot[]; outside_range: boolean; source_observed_at?: string | null }
 const api = '/api/nifty-three-strike-oi'
 const lakhs = (v: Nullable | undefined) => v == null ? '—' : (v / 100000).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' L'
@@ -20,10 +22,10 @@ const money = (v?: number) => v == null ? '—' : v.toLocaleString('en-IN',{styl
 function Walls({rows, support}: {rows: Wall[]; support: boolean}) {
   return <section className="panel oi-card">
     <h3>{support ? 'Current Support — Farsh' : 'Current Resistance — Chhat'}</h3>
-    <small>Total OI ≥ 10 lakh · current spot</small>
+    <small>Total OI ≥ 10 lakh · nearest within 150 pts, else strongest</small>
     {rows.length === 0 && <p className="oi-warning">Building (&lt;10L)</p>}
     {rows.map((w,i) => <div className="oi-wall" key={w.strike}>
-      <div className="oi-between"><span>{i===0?'Primary':'Secondary'} {support?'support':'resistance'}</span><strong>{fmt(w.strike)}</strong></div>
+      <div className="oi-between"><span>{i===0?(w.role==='FALLBACK'?'Primary (positional fallback)':'Primary tactical'):'Major positional'} {support?'support':'resistance'}</span><strong>{fmt(w.strike)}</strong></div>
       <div className="oi-wall-metrics"><span>Total OI <b>{lakhs(w.oi)}</b></span><span>OI change <b>{signed(w.change)}</b></span><span>Distance <b>{fmt(w.distance)} pts</b></span></div>
       <span className={'oi-pill '+(w.change==null?'':support?(w.change>=0?'oi-positive':'oi-warning'):(w.change>=0?'oi-negative':'oi-positive'))}>{w.status}</span>
     </div>)}
@@ -35,10 +37,30 @@ function Advisory({value, status}: {value?: Advice; status: string}) {
   const a = available && value ? value : {action:'NO TRADE / WAIT',confidence:null,reason:status==='MARKET_CLOSED'?'Market closed — last snapshot is historical':'Fresh PCR observation required'} as Advice
   return <section className="panel oi-card oi-advisory">
     <h3>OI Strategy Buy Recommendation</h3>
-    <div className="oi-pills"><span className={'oi-pill '+(a.action.includes('CALL')?'oi-positive':a.action.includes('PUT')?'oi-negative':a.action==='WATCHLIST'?'oi-warning':'')}>{a.action}</span>{a.confidence && <span className="oi-pill">{a.confidence}</span>}</div>
+    <div className="oi-pills"><span className={'oi-pill '+(a.action.includes('CALL')?'oi-positive':a.action.includes('PUT')?'oi-negative':a.action==='WATCHLIST'?'oi-warning':'')}>{a.action.startsWith('BUY')?'CONDITIONAL · '+a.action:a.action}</span>{a.confidence && <span className="oi-pill">{a.confidence}</span>}</div>
     <p>{a.reason}</p>
     {a.strike != null && <div className="oi-contract"><small>Recommended strike</small><strong>NIFTY {fmt(a.strike)} {a.side}</strong><div className="oi-wall-metrics"><span>Live LTP <b>{money(a.ltp)}</b></span><span>Spot stop-loss <b>{fmt(a.stop)}</b></span><span>Spot target <b>{fmt(a.target)}</b></span></div></div>}
-    <small>For educational OI analysis only. Confirm 3-min candle close &amp; manage risk.</small>
+    <small>Conditional OI setup only — verify the 3-min candle body close independently. No order execution.</small>
+  </section>
+}
+
+const cricketColor = (c?: Commentary) => !c ? '' : c.cricket_badge_type==='HIT' ? (c.direction==='BULLISH'?'oi-positive':'oi-negative') : c.cricket_badge_type==='BUILDING'?'oi-warning':''
+const gateColor = (status: string) => status==='PASS'?'oi-positive':status==='FAIL'?'oi-negative':'oi-warning'
+function CommentaryPanel({value,status}:{value?:Commentary;status:string}) {
+  if(!value) return <section className="panel oi-card"><h3>Live 3-Minute Market Commentary</h3><p>Awaiting a comparable PCR snapshot.</p></section>
+  const guide=value.candle_execution_guide, available=status==='AVAILABLE'
+  const stageClass=!available?'oi-warning':guide.stage_badge==='ENTRY WINDOW OPEN'?(value.direction==='BULLISH'?'oi-positive':'oi-negative'):guide.stage_badge.includes('LATE')?'oi-late':guide.stage_badge.includes('SIDEWAYS')?'':'oi-warning'
+  return <section className="panel oi-card oi-commentary">
+    <div className="oi-commentary-header"><h3>Live 3-Minute Market Commentary</h3><div className="oi-pills">
+      <span className={'oi-pill '+(available&&value.gates_passed_count===3?'oi-positive':'oi-warning')}>{value.gates_passed_count}/3 GATES PASSED{!available?' · HISTORICAL':''}</span>
+      <span className={'oi-pill '+stageClass}>{available?guide.stage_badge:'NO LIVE ENTRY · '+status.replaceAll('_',' ')}</span>
+      <span className={'oi-pill '+cricketColor(value)}>{value.cricket_score}</span>
+    </div></div>
+    <div className="oi-gates">{[value.gate_1_level,value.gate_2_signal,value.gate_3_oi_reaction].map((g,i)=><div className="oi-gate" key={g.label}><div className="oi-between"><b>Gate {i+1}: {g.label}</b><span className={'oi-pill '+gateColor(g.status)}>{g.status}</span></div><p>{g.detail}</p></div>)}</div>
+    <div className="oi-entry-guide"><h3>3-Min Chart &amp; Entry Execution</h3><div className="oi-entry-window">{available?guide.target_candle_window:'Historical snapshot: '+guide.target_candle_window}</div><p>{guide.chart_rule}</p><strong>{available?guide.execution_action:'Do not act on stale or historical OI. Wait for a fresh observation.'}</strong><small>OI snapshots do not verify candle OHLC. Confirm the completed candle body on the chart; no automatic order execution.</small></div>
+    <div className="oi-commentary-row"><h4>1. Current Market Range &amp; Details</h4><p>{value.market_range_details}</p></div>
+    <div className="oi-commentary-row"><h4>2. What Next to Take a Trade</h4><div className="oi-next-grid"><div className="oi-next oi-positive"><b>BUY CE — Bullish</b><p>{value.bullish_next_step}</p></div><div className="oi-next oi-negative"><b>BUY PE — Bearish</b><p>{value.bearish_next_step}</p></div></div></div>
+    <div className="oi-commentary-row"><h4>3. Why Trade Is / Is Not Taken Right Now</h4><p>{available?value.why_trade_decision:'Feed unavailable or market closed. Historic gates are not an active entry.'}</p></div>
   </section>
 }
 
@@ -92,6 +114,7 @@ export default function NiftyThreeStrikeOi() {
       <small>Read-only PCR observations · three-minute snapshots · exchange OI publication time unknown · no order execution</small>
     </section>
     <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} status={status}/><Walls rows={s?.resistance??[]} support={false}/></div>
+    <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
     <div className="oi-analysis-grid">
       <section className="panel oi-card">
         <div className="oi-kpis"><div><small>NIFTY 50 Spot</small><strong>{fmt(s?.spot)}</strong></div><div><small>PCR (±500)</small><strong>{fmt(s?.pcr)}</strong></div><div><small>Net 3-Strike Diff</small><strong className={signClass(s?.difference)}>{lakhs(s?.difference)}</strong></div></div>
@@ -105,9 +128,9 @@ export default function NiftyThreeStrikeOi() {
       </tbody></table></div></section>
     </div>
     <section className="panel oi-card"><h3>Intraday 3-Minute OI History</h3><small>Newest first · OI change against previous-day close · signal uses Change in Difference · comparisons reset on range/expiry change or missing interval</small>
-      <div className="oi-scroll oi-history"><table><thead><tr><th rowSpan={2}>Time IST / range</th>{[1,2,3].map(i=><th key={i} colSpan={2}>Strike {i}</th>)}<th rowSpan={2}>Call OI Change</th><th rowSpan={2}>Put OI Change</th><th rowSpan={2}>Difference</th><th rowSpan={2}>Change in Difference</th><th rowSpan={2}>Rev. Signal</th></tr><tr>{[1,2,3].flatMap(i=>[<th key={i+'c'}>Call</th>,<th key={i+'p'}>Put</th>])}</tr></thead><tbody>
-        {data?.rows.map(r=><tr key={r.time}><td>{ist(r.time)}<small>{fmt(r.base)}–{fmt(r.base+100)}</small></td>{r.selected.flatMap(x=>[<td key={x.strike+'c'} title={String(x.strike)}>{signed(x.call_chg)}</td>,<td key={x.strike+'p'} title={String(x.strike)}>{signed(x.put_chg)}</td>])}<td>{signed(r.call_change)}</td><td>{signed(r.put_change)}</td><td className={signClass(r.difference)}>{signed(r.difference)}</td><td className={signClass(r.change)}>{signed(r.change)}</td><td>{r.signal&&<span className={'oi-pill '+(r.signal.direction==='BULLISH'?'oi-positive':'oi-negative')}>{r.signal.label}</span>}</td></tr>)}
-        {!data?.rows.length&&<tr><td colSpan={12}>No current-session snapshots yet. Start the independent scheduler or refresh during market hours.</td></tr>}
+      <div className="oi-scroll oi-history"><table><thead><tr><th rowSpan={2}>Time IST / range</th>{[1,2,3].map(i=><th key={i} colSpan={2}>Strike {i}</th>)}<th rowSpan={2}>Call OI Change</th><th rowSpan={2}>Put OI Change</th><th rowSpan={2}>Difference</th><th rowSpan={2}>Change in Difference</th><th rowSpan={2}>Rev. Signal</th><th rowSpan={2}>Cricket Score</th><th rowSpan={2}>Candle Action &amp; Commentary</th></tr><tr>{[1,2,3].flatMap(i=>[<th key={i+'c'}>Call</th>,<th key={i+'p'}>Put</th>])}</tr></thead><tbody>
+        {data?.rows.map(r=><tr key={r.time}><td>{ist(r.time)}<small>{fmt(r.base)}–{fmt(r.base+100)}</small></td>{r.selected.flatMap(x=>[<td key={x.strike+'c'} title={String(x.strike)}>{signed(x.call_chg)}</td>,<td key={x.strike+'p'} title={String(x.strike)}>{signed(x.put_chg)}</td>])}<td>{signed(r.call_change)}</td><td>{signed(r.put_change)}</td><td className={signClass(r.difference)}>{signed(r.difference)}</td><td className={signClass(r.change)}>{signed(r.change)}</td><td>{r.signal&&<span className={'oi-pill '+(r.signal.direction==='BULLISH'?'oi-positive':'oi-negative')}>{r.signal.label}</span>}</td><td><span className={'oi-pill '+cricketColor(r.market_commentary)} title={r.cricket_score}>{r.market_commentary?.cricket_badge??'—'}</span></td><td className="oi-history-note" title={r.candle_action}>{r.table_note??'—'}</td></tr>)}
+        {!data?.rows.length&&<tr><td colSpan={14}>No current-session snapshots yet. Start the independent scheduler or refresh during market hours.</td></tr>}
       </tbody></table></div>
     </section>
   </div>
