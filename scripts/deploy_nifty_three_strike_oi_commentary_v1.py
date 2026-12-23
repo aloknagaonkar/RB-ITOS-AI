@@ -19,9 +19,10 @@ from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
 BASE = {
-    'backend/market_lab/nifty_three_strike_oi_service_v1.py':'7ff63975418a627a46e3b842857b88c69cc2957599aa35f9b28b8996f61b5da2',
-    'frontend/src/NiftyThreeStrikeOi.tsx':'5be93ff79e3a498eabb899416ab29b5918d13686c694e6862cd201f345aa4a4b',
-    'frontend/src/niftyThreeStrikeOi.css':'31fd48d19ae60caffa2e792719e35659c6f6fbca7c910e086e87a03ae8723cec',
+    'backend/market_lab/nifty_three_strike_oi_api_v1.py':'132b4b3c4d1b83b9a8d51992b5fc94a12117573039022e66c13f907e4af89bdc',
+    'backend/market_lab/nifty_three_strike_oi_service_v1.py':'f718551facff1728c90bb75a6f0d6d14a73d327d0c42ad6e78b16c2adc9bec8f',
+    'frontend/src/NiftyThreeStrikeOi.tsx':'36c975fb28a8a063baa27c92f5cb280db30f542a17679acaa22ddb9d70e28d43',
+    'frontend/src/niftyThreeStrikeOi.css':'d1810e044ee29dcb8041877d00261eb10bd5e151eb64357712a63586a1a73e22',
 }
 TESTS=('tests/test_nifty_three_strike_oi_v1.py','tests/test_nifty_three_strike_oi_commentary_v1.py')
 API='hilega-api.service'
@@ -197,7 +198,7 @@ with h.locked(): h.load(at,persist_migration=True)
 '''
         cmd([sys.executable,'-B','-c',code,str(fixture)],cwd=stage,env=env,timeout=30)
         upgraded=history_snapshot(fixture);history_parity(prior_history,upgraded)
-        need(all('market_commentary' in r for r in upgraded['rows']),'BACKFILL_INCOMPLETE')
+        need(all(r.get('commentary_schema')==2 and r.get('market_bias') and r.get('outlook_ahead') for r in upgraded['rows']),'BACKFILL_INCOMPLETE')
         print('PRIVATE_REAL_HISTORY_BACKFILL_PASS:',len(upgraded['rows']),flush=True)
     cmd(['npm','ci','--no-audit','--no-fund'],cwd=stage/'frontend',env=env,timeout=240)
     cmd(['npm','run','build'],cwd=stage/'frontend',env=env,timeout=180)
@@ -242,8 +243,15 @@ def main():
             need(pid(API)!=before_api and pid(OI)!=before_oi,'TARGET_PID_NOT_REPLACED')
             # API load enriches historical rows even before the worker next persists.
             history_parity(latest_history,dict(date=data['date'],rows=data['rows']),allow_latest_replace=True)
-            need(all('market_commentary' in row and 'table_note' in row for row in data['rows']),'NEW_COMMENTARY_MISSING')
-            if data.get('latest'):need(data.get('market_commentary') is not None,'LATEST_COMMENTARY_MISSING')
+            need(all(row.get('commentary_schema')==2 and row.get('market_bias') and row.get('outlook_ahead') for row in data['rows']),'NEW_COMMENTARY_MISSING')
+            if data.get('latest'):
+                need(data.get('market_commentary',{}).get('market_bias') and data.get('base_guidance'),'LATEST_OUTLOOK_MISSING')
+            need(isinstance(data.get('available_dates'),list),'REPLAY_DATE_LIST_MISSING')
+            for day in data['available_dates']:
+                if day<data['date']:
+                    replay=get(ROUTES[-1]+'?session_date='+day)
+                    need(replay.get('status')=='REPLAY' and replay.get('date')==day,'REPLAY_CONTRACT_INVALID')
+                    break
             request('/nifty-three-strike-oi')
             assets=list((dist/'assets').glob('NiftyThreeStrikeOi-*'))
             need(any(a.suffix=='.js' for a in assets) and any(a.suffix=='.css' for a in assets),'NEW_FEATURE_ASSETS_MISSING')
