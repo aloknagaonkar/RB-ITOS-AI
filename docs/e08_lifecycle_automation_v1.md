@@ -57,3 +57,24 @@ If actual ExecStart has different flags or invocation, qualify first and preserv
 - At 09:15 onward, actual spot ticks required; no preopen quote is fabricated.
 - At 09:18 and 09:21 compare expected completed boundaries with actual; `candle_backfill_pending` should return to zero once causal inputs arrive. Check source/spot gap flags and worker PIDs.
 - After a simulated or actual disconnect, existing E08 disconnect blocks remain; reconnect must not produce a duplicate session or a renewed historical trailing reference. A real close/reconnect exercise is an additional VM gate—not performed in offline tests.
+
+## Explicitly approved intraday Shadow/Sandbox adoption
+
+No time restriction applies to the installer `scripts/deploy_hilega_e08_lifecycle_v1.py`.
+Use `--qualify` or `--apply` from an isolated pinned stage while cwd is the live repo.
+It requires today's existing independent capture and validator to be healthy, API
+execution disabled, paused simulation-only production controller, sandbox-only
+controls, exact publisher baseline and user boot persistence. Active shadow
+ownership is recorded, not reset. The installer copies four reviewed runtime files
+and installs the new lifecycle service. It restarts only the observation publisher
+supervisor, verifies the same validator, capture, and protected service PIDs,
+checks the existing SQLite ledger hash at its prior sequence, and verifies fresh
+spot data. The manager adopts the existing session rather than creating a new
+one. The installer enables/starts only the new manager; the optional Nifty
+wrapper is installed but is not wired into or restarting the existing Nifty
+unit. An observer restart can interrupt spot continuity; the resulting gap is
+not repaired as verified spot ticks.
+
+The fake-system socket path is now isolated to a disposable fixture. Production
+still refuses an unknown existing socket. Tests may run while today's capture
+socket exists without accessing or removing that socket.
