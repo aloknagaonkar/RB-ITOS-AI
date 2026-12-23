@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-EXPECTED_MANIFEST = '7d9d2657563ecb0dafbfb54ea4ddbf16c35c199413b8db1d70ecf3f88bc2daf7'
+EXPECTED_MANIFEST = 'a24bbf8b02513620ab180c8c2cc05a1f07581f36e2db9100aa060c300f9e8fc6'
 
 
 def digest(raw):

@@ -43,7 +43,11 @@ class PublisherE08:
         return dict(event="ENTRY_QUEUED",position_id=pid)
     def cancel_entry(self,pid):
         if self.pending.pop(pid,None) is not None:self.record("PENDING_CANCELLED",pid,"NATIVE_EXIT_BEFORE_REFERENCE")
-    def audit(self,row,received):
+    def audit(self,row,received,handled=None):
+        from .hilega_e08_native_exit_candidate_v1 import handoff_timing
+        for timing in handoff_timing(row,received,handled):
+            pid=self.observer.key(timing["side"],timing["signal_at"])
+            self.record("ENTRY_HANDOFF_TIMING",pid,**timing)
         return self.observer.audit(row,received,entry_handler=self.queue_entry,exit_handler=self.cancel_entry)
     def tick(self,feed,received):
         at=stamp(received)

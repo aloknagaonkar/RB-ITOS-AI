@@ -5,9 +5,39 @@ from decimal import Decimal
 import json
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
 REASON = "E08_SPOT_TRAILING"
 MODES = ("A", "B", "C")
+BASELINE_PROFILE = "40/20"
+VALIDATION_PROFILE = "20/20"
+PROFILES = {BASELINE_PROFILE: ("40", "20"), VALIDATION_PROFILE: ("20", "20")}
+PROFILE_MARKER = Path("config/hilega-e08-validation-profile.enabled")
+PROFILE_CONTENT = b"E08_VALIDATION_PROFILE_V1\n20/20\n"
+
+
+def profile_config(profile=BASELINE_PROFILE, *, enabled=True, mode="C"):
+    if profile not in PROFILES:
+        raise ValueError("UNREVIEWED_E08_PROFILE")
+    a, d = PROFILES[profile]
+    return Config(enabled, mode, activation=a, distance=d)
+
+
+def configured_profile(root):
+    """Explicit marker, default legacy. Never mutate position configuration."""
+    path = Path(root) / PROFILE_MARKER
+    if path.is_symlink():
+        raise ValueError("E08_PROFILE_SYMLINK")
+    if not path.exists():
+        return BASELINE_PROFILE
+    if not path.is_file() or path.read_bytes() != PROFILE_CONTENT:
+        raise ValueError("E08_PROFILE_MARKER_INVALID")
+    return VALIDATION_PROFILE
+
+
+def profile_details(profile):
+    cfg = profile_config(profile)
+    return dict(profile=profile, activation_points=int(cfg.activation), trailing_distance_points=int(cfg.distance))
 SAFETY = ("EMERGENCY_EXIT", "MANUAL_EXIT", "SESSION_CLOSE", "INITIAL_STOP")
 def number(v):
     if isinstance(v, bool):
@@ -103,8 +133,9 @@ class Store:
         s["intent"]=dict(intent_id="E08-EXIT:"+s["position_id"],reason=ordered[0],all_reasons=ordered,trigger_at=at.isoformat(),trigger_spot=s["current_spot"])
         s["phase"]="EXIT_PENDING"
         return s["intent"]
-    def evaluate(self,pid,*,now,spot=None,spot_at=None,safety=(),existing=()):
+    def evaluate(self,pid,*,now,spot=None,spot_at=None,safety=(),existing=(),allow_trailing_claim=True):
         """Safety/legacy decisions are independent of spot validity. Return newly claimed intent only."""
+        if type(allow_trailing_claim) is not bool:raise ValueError("INVALID_TRAILING_CLAIM_SWITCH")
         at=stamp(now)
         if any(r not in SAFETY for r in safety) or any(not isinstance(r,str) or not r or r in SAFETY or r==REASON for r in existing):
             raise ValueError("UNCLASSIFIED_EXIT_REASON")
@@ -139,7 +170,7 @@ class Store:
                             if s["trail"] is not None:
                                 trail=(max if bull else min)(trail,number(s["trail"]))
                             s["trail"]=str(trail)
-                            if (p<=trail if bull else p>=trail):
+                            if allow_trailing_claim and (p<=trail if bull else p>=trail):
                                 reasons.append(REASON)
                 except (ValueError,TypeError,AttributeError) as exc:
                     status=str(exc)
