@@ -198,6 +198,10 @@ class FakeSystem:
         self.starts = []
         self.token_checks = 0
 
+    def capture_socket(self):
+        # Never inspect the VM's actual AF_UNIX capture socket in fake tests.
+        return self.repo / "fake-runtime" / "tap.sock"
+
     def current_units(self):
         return set(self.units)
 
@@ -345,6 +349,27 @@ class LifecycleTests(unittest.TestCase):
             self.manager.step()
         self.assertFalse(self.system.starts)
         self.assertEqual(self.system.token_checks, 0)
+
+    def test_foreign_socket_guard_uses_private_fixture(self):
+        socket = self.system.capture_socket()
+        socket.parent.mkdir()
+        socket.touch()
+        with self.assertRaisesRegex(RuntimeError, "EXISTING_CAPTURE_SOCKET_REQUIRES_REVIEW"):
+            self.manager.step()
+        self.assertTrue(socket.exists())
+        self.assertFalse(self.system.starts)
+
+    def test_adopt_existing_intraday_manual_units_without_restart(self):
+        self.rollover()
+        self.manager.attempt_path("2026-12-23").unlink()
+        self.system.units = {life.CAP_PREFIX + "20261223.service",
+                             life.VAL_PREFIX + "20261223.service"}
+        previous_pointer = life.read(self.manager.pointer)
+        self.now = self.now.replace(hour=10)
+        self.manager = self.new_manager()
+        self.assertEqual(self.manager.step()["status"], "SPOT_FEED_RECOVERING")
+        self.assertEqual(life.read(self.manager.pointer), previous_pointer)
+        self.assertEqual(len(self.system.starts), 2)
 
     def test_single_instance_lock(self):
         lock = self.manager.root / "test.lock"
