@@ -372,6 +372,8 @@ def controller_state(dbpath,strict=True):
             return json.loads(row[0])
         control=get('control');health=get('sim_bridge_health');cursor=get('preparation_source')
         if strict:
+            need(db.execute("SELECT 1 FROM sqlite_master WHERE name=?",(OWNER_TABLE,)).fetchone() is None,
+                 'EXCLUSIVE_OWNER_ENROLLED_REQUIRES_SEPARATE_REVIEW')
             need(control.get('mode')=='PAUSED','CONTROLLER_MUST_BE_PAUSED')
             for table in ('intents','sim_orders','sim_fills','preparation_plans','preparation_outbox','preparation_shadow_holds'):
                 need(db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0]==0,
@@ -418,6 +420,35 @@ def validate_checkpoint(journal,old,new):
                 if not wanted:break
     need(not wanted,'CHECKPOINT_NOT_FOUND_IN_JOURNAL')
 
+# Exact immutable active-release dependency closure reviewed on the VM.
+GUARD='backend/market_lab/hilega_exclusive_closed_route_v1.py'
+DEPENDENCIES='backend/market_lab/hilega_preparation_runtime_v1/dependencies.json'
+ACTIVE_GUARD_SHA='be5455e6584bfb2082ae21a58c078888012f00390ef1a17ab776d170408ccc9b'
+ACTIVE_DEPENDENCIES_SHA='edc7445f23b71d7de401f38db8331077768951e4966786b2b84b6d9d813f1e6d'
+REVIEWED_SOURCE_SHA='17912f82d9014e972905985ae7afa7296c3f94fb342ab024f24104944ea05ce1'
+OWNER_TABLE='preparation_candidate_exclusive_source_owner_v1'
+
+def patch_closed_integrity(active,new_source):
+    need(sha(new_source)==REVIEWED_SOURCE_SHA,'REVIEWED_REGISTRY_SOURCE_HASH_CHANGED')
+    guard=read_regular(active/GUARD);deps=read_regular(active/DEPENDENCIES)
+    need(sha(guard)==ACTIVE_GUARD_SHA,'ACTIVE_GUARD_HASH_CHANGED')
+    need(sha(deps)==ACTIVE_DEPENDENCIES_SHA,'ACTIVE_DEPENDENCIES_HASH_CHANGED')
+    old_pin=("STAGED_SOURCE_SHA256='"+ACTIVE_SOURCE_SHA+"'").encode()
+    new_pin=("STAGED_SOURCE_SHA256='"+REVIEWED_SOURCE_SHA+"'").encode()
+    need(guard.count(old_pin)==1,'EXACT_SOURCE_GUARD_PIN_REQUIRED')
+    new_guard=guard.replace(old_pin,new_pin,1)
+    ast.parse(new_guard)
+    old_map=json.loads(deps)
+    need(old_map.get(SRC)==ACTIVE_SOURCE_SHA and old_map.get(GUARD)==ACTIVE_GUARD_SHA,
+         'EXACT_DEPENDENCY_SOURCE_AND_GUARD_PINS_REQUIRED')
+    need(deps.count(ACTIVE_SOURCE_SHA.encode())==1 and deps.count(ACTIVE_GUARD_SHA.encode())==1,
+         'DEPENDENCY_PIN_OCCURRENCES_CHANGED')
+    new_deps=deps.replace(ACTIVE_SOURCE_SHA.encode(),REVIEWED_SOURCE_SHA.encode(),1)
+    new_deps=new_deps.replace(ACTIVE_GUARD_SHA.encode(),sha(new_guard).encode(),1)
+    expected=dict(old_map);expected[SRC]=REVIEWED_SOURCE_SHA;expected[GUARD]=sha(new_guard)
+    need(json.loads(new_deps)==expected,'UNRELATED_DEPENDENCY_MODIFIED')
+    return {GUARD:new_guard,DEPENDENCIES:new_deps}
+
 def stage_release(active,stage,data):
     info=manifest_report(active)
     need(info.get('directory_manifest_pin_matches') and info.get('manifest_contents_match'),
@@ -431,6 +462,13 @@ def stage_release(active,stage,data):
         src=active/p;raw=read_regular(src);need(sha(raw)==expected,'ACTIVE_RELEASE_CHANGED')
         dst=target/p;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,dst)
     changed={SRC:patch_active_source(read_regular(active/SRC),data[SRC])}
+    changed.update(patch_closed_integrity(active,changed[SRC]))
+    # Block unknown recursive references instead of silently changing them.
+    old_pins=tuple(x.encode() for x in (ACTIVE_SOURCE_SHA,ACTIVE_GUARD_SHA,ACTIVE_DEPENDENCIES_SHA))
+    for rel in manifest['files']:
+        if rel in changed or Path(rel).suffix not in ('.py','.json'):continue
+        need(not any(pin in read_regular(active/rel) for pin in old_pins),
+             'UNREVIEWED_RECURSIVE_INTEGRITY_REFERENCE: '+rel)
     for path,raw in data.items():
         if path not in (SRC,BRIDGE):
             if (target/path).exists():need(read_regular(target/path)==raw,'RELEASE_READER_ALREADY_DIFFERS')
@@ -446,7 +484,13 @@ def stage_release(active,stage,data):
     raw=json.dumps(manifest,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()+b'\n'
     (target/'RELEASE-MANIFEST.json').write_bytes(raw)
     for rel,expected in manifest['files'].items():need(sha(read_regular(target/rel))==expected,'STAGED_MANIFEST_MISMATCH')
-    return target,sha(raw)
+    pin=sha(raw);destination=stage/pin
+    target.rename(destination)
+    report=manifest_report(destination)
+    need(report.get('directory_manifest_pin_matches') and report.get('manifest_contents_match'),
+         'STAGED_CONTENT_ADDRESSED_RELEASE_INVALID')
+    print('STAGED_CLOSED_ROUTE_AND_DEPENDENCY_PINS_PASS',flush=True)
+    return destination,pin
 
 def stage_smoke(repo,stage,release,data):
     # Existing pinned release's own disposable startup/restart qualification.
@@ -457,6 +501,8 @@ def stage_smoke(repo,stage,release,data):
                    '--output',str(stage/'rehearsal')],cwd=stage,env=env,timeout=90)
     except subprocess.CalledProcessError as exc:
         print('DISPOSABLE_RELEASE_REHEARSAL_ERROR:',(exc.stderr or '')[-4000:],flush=True)
+        for diagnostic in sorted((stage/'rehearsal').glob('worker-*-*.txt')):
+            print(diagnostic.name,diagnostic.read_text()[-4000:],flush=True)
         raise
     report=json.loads((stage/'rehearsal/RESULT.json').read_text())
     need(report.get('status')=='ACTUAL_DISPOSABLE_CLOSED_WORKER_RESTART_PASS' and
@@ -692,6 +738,7 @@ def deploy(args):
     sandbox=sandbox_state(repo)
     print('SANDBOX_STATE_PRECHECK:',json.dumps(sandbox),flush=True)
     print('CONTROLLER_PAUSED_CHECKPOINT_PRECHECK_PASS',flush=True)
+    print('EXCLUSIVE_OWNER_ABSENT_PASS',flush=True)
     old_baseline=baseline(units,args.sample_seconds)
     print('PRE_DEPLOY_RESOURCE_SAMPLE:',json.dumps(old_baseline),flush=True)
     with tempfile.TemporaryDirectory(prefix='hilega-v22-stage-') as tmp:
@@ -730,7 +777,7 @@ def deploy(args):
             if exist:atomic_write(backup/name,old,0o600)
             saved[str(path)]={'exists':exist,'backup':name,'mode':mode,
                 'old_sha256':sha(old) if exist else None,'new_sha256':sha(raw)}
-        for rel in ('RELEASE-MANIFEST.json',SRC,'CLOSED-REGISTRATION.json'):
+        for rel in ('RELEASE-MANIFEST.json',SRC,GUARD,DEPENDENCIES,'CLOSED-REGISTRATION.json'):
             path=active/rel
             if path.is_file():atomic_write(backup/('active-'+Path(rel).name),read_regular(path))
         for u,x in units.items():
@@ -757,6 +804,7 @@ def deploy(args):
             system('stop',*TARGETS);stopped=True
             need(protected_ids()==protected,'PROTECTED_SERVICE_CHANGED_ON_STOP')
             need(all(show(u)['ActiveState']=='inactive' for u in TARGETS),'TARGET_STOP_NOT_CONFIRMED')
+            controller_state(db)  # Recheck no exclusive owner after worker stop.
             # No force-overwrite of a file changed externally during staging/stop.
             for path,raw in updates.items():
                 rec=saved[str(path)]
