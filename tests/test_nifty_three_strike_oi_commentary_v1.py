@@ -110,5 +110,104 @@ class CommentaryTests(unittest.TestCase):
         self.assertEqual(c['gate_3_oi_reaction']['status'],'NEUTRAL')
         self.assertNotEqual(c['recommendation']['action'],'BUY CALL (CE)')
 
+    def test_bias_warmup_choppy_building_and_breaks(self):
+        first=row()
+        self.assertEqual(first["market_bias"]["tone"],"WARMUP")
+        a=row(DAY+timedelta(minutes=3),[first])
+        self.assertEqual(a["market_bias"]["tone"],"CHOPPY")
+        bull=row(DAY+timedelta(minutes=3),[first],pe=200000)
+        bear=row(DAY+timedelta(minutes=3),[first],ce=200000)
+        self.assertEqual(bull["market_bias"]["label"],"BULLISH MOMENTUM BUILDING")
+        self.assertIn("failure to break",bull["outlook_ahead"])
+        self.assertEqual(bear["market_bias"]["label"],"BEARISH MOMENTUM BUILDING")
+        self.assertIn("favors a bounce",bear["outlook_ahead"])
+        x=row(DAY+timedelta(minutes=3),[first],spot=25455,pe=600000)
+        self.assertEqual(x["market_bias"]["label"],"BULLISH BREAKOUT ACTIVE")
+        self.assertIn("25,430",x["outlook_ahead"])
+        x=row(DAY+timedelta(minutes=3),[first],spot=25380,ce=600000)
+        self.assertEqual(x["market_bias"]["label"],"BEARISH BREAKDOWN ACTIVE")
+        self.assertIn("25,420",x["outlook_ahead"])
+        self.assertEqual(x["market_commentary"]["outlook_ahead"],x["market_commentary_atm"]["outlook_ahead"])
+
+    def test_bias_sign_flip_and_unwind(self):
+        a=row(); b=row(DAY+timedelta(minutes=3),[a],pe=200000)
+        x=row(DAY+timedelta(minutes=6),[a,b],ce=200000)
+        self.assertEqual(x["market_bias"]["tone"],"CHOPPY")
+        x=row(DAY+timedelta(minutes=3),[a],overrides={(25450,"CE"):-100000})
+        self.assertEqual(x["market_bias"]["tone"],"BULLISH")
+        x=row(DAY+timedelta(minutes=3),[a],overrides={(25400,"PE"):-100000})
+        self.assertEqual(x["market_bias"]["tone"],"BEARISH")
+        x=row(DAY+timedelta(minutes=3),[a],overrides={(25400,"PE"):-100000,(25450,"CE"):-100000})
+        self.assertEqual(x["market_bias"]["tone"],"CHOPPY")
+
+    def test_locked_box_boundaries(self):
+        for spot,tone in ((25400,"INSIDE"),(25500,"INSIDE"),(25399.9,"KEEP"),(25599.9,"KEEP"),(25300,"SHIFT"),(25600,"SHIFT")):
+            g=svc.base_guidance(25400,spot,[25300,25600])
+            self.assertEqual(g["tone"],tone)
+        self.assertEqual(svc.base_guidance(25400,25300,[25300])["suggested_base"],25300)
+        self.assertFalse(svc.base_guidance(25400,25600,[])["can_shift"])
+
+    def test_archive_rollover_replay_readonly_and_no_overwrite(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            h=svc.History(Path(tmp)/"nifty_three_strike_history.json")
+            a=row();b=row(DAY+timedelta(minutes=3),[a])
+            state=dict(date="2026-12-23",base=25400,rows=[a,b])
+            h.save(state); raw=h.path.read_bytes()
+            next_day=DAY+timedelta(days=1)
+            replay=h.replay("2026-12-23",next_day)
+            self.assertEqual(replay["status"],"REPLAY")
+            self.assertEqual(h.path.read_bytes(),raw)
+            with patch.object(svc,"read_source",return_value=None):
+                h.capture(None,next_day)
+            archive=h.archive_path("2026-12-23")
+            self.assertEqual(json.loads(archive.read_text()),state)
+            archived=archive.read_bytes();current=h.path.read_bytes()
+            self.assertEqual(len(h.replay("2026-12-23",next_day)["rows"]),2)
+            self.assertEqual(archive.read_bytes(),archived)
+            self.assertEqual(h.path.read_bytes(),current)
+            self.assertIn("2026-12-23",h.available_dates())
+            with self.assertRaises(ValueError):h.replay("../secret",next_day)
+            with self.assertRaises(FileNotFoundError):h.replay("2026-12-22",next_day)
+            state["base"]=25500;h.save(state)
+            with self.assertRaisesRegex(ValueError,"refusing overwrite"):
+                with h.locked():h.load(next_day,persist_migration=True)
+            self.assertEqual(archive.read_bytes(),archived)
+
+    def test_schema_one_backfill_preserves_existing_trade_rules(self):
+        a=row();b=row(DAY+timedelta(minutes=3),[a],spot=25380,ce=600000)
+        prior=b["recommendations"].copy()
+        for x in (a,b):
+            x["commentary_schema"]=1
+            x.pop("market_bias");x.pop("outlook_ahead")
+        with tempfile.TemporaryDirectory() as tmp:
+            h=svc.History(Path(tmp)/"history.json");h.save(dict(date="2026-12-23",base=25400,rows=[a,b]))
+            data=h.data(DAY+timedelta(minutes=3))
+            self.assertEqual(data["latest"]["recommendations"],prior)
+            self.assertIn("market_bias",data["latest"])
+            self.assertIn("outlook_ahead",data["latest"])
+
+    def test_http_replay_no_source_or_mutation(self):
+        from unittest.mock import patch
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from market_lab.nifty_three_strike_oi_api_v1 import router
+        with tempfile.TemporaryDirectory() as tmp:
+            h=svc.History(Path(tmp)/"history.json")
+            h.save(dict(date="2026-12-23",base=25400,rows=[row()]))
+            raw=h.path.read_bytes()
+            app=FastAPI();app.state.nifty_three_strike_history=h;app.include_router(router)
+            original=svc.clock
+            with patch.object(svc,"clock",side_effect=lambda at=None:original(at or DAY+timedelta(days=1))), patch.object(svc,"read_source",side_effect=AssertionError("PCR read")), patch.object(svc,"source_info",side_effect=AssertionError("PCR read")):
+                client=TestClient(app)
+                url="/api/nifty-three-strike-oi/data"
+                response=client.get(url,params={"session_date":"2026-12-23"})
+                self.assertEqual(response.status_code,200)
+                self.assertEqual(response.json()["status"],"REPLAY")
+                self.assertEqual(client.get(url,params={"session_date":"../secret"}).status_code,422)
+                self.assertEqual(client.get(url,params={"session_date":"2026-12-22"}).status_code,404)
+                self.assertEqual(client.get(url,params={"session_date":"2026-12-24"}).status_code,422)
+            self.assertEqual(h.path.read_bytes(),raw)
+
 
 if __name__=='__main__':unittest.main()
