@@ -19,7 +19,7 @@ from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
 BASE = {
-    'backend/market_lab/nifty_three_strike_oi_api_v1.py':'132b4b3c4d1b83b9a8d51992b5fc94a12117573039022e66c13f907e4af89bdc',
+    'backend/market_lab/nifty_three_strike_oi_api_v1.py':'fd9af3fb727daa616d80525dc6af75aaa1ad17976e6edb1183db8e1c3217aa79',
     'backend/market_lab/nifty_three_strike_oi_service_v1.py':'f718551facff1728c90bb75a6f0d6d14a73d327d0c42ad6e78b16c2adc9bec8f',
     'frontend/src/NiftyThreeStrikeOi.tsx':'36c975fb28a8a063baa27c92f5cb280db30f542a17679acaa22ddb9d70e28d43',
     'frontend/src/niftyThreeStrikeOi.css':'d1810e044ee29dcb8041877d00261eb10bd5e151eb64357712a63586a1a73e22',
