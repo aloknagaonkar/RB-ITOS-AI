@@ -34,3 +34,20 @@
 .nifty-three-oi .oi-history td small {margin-top:3px}
 @media (max-width:1100px) {.nifty-three-oi .oi-analysis-grid {grid-template-columns:1fr}.nifty-three-oi .oi-strategy-grid {grid-template-columns:repeat(2,minmax(0,1fr))}.nifty-three-oi .oi-advisory {grid-column:1/-1;grid-row:1}}
 @media (max-width:620px) {.nifty-three-oi .oi-strategy-grid {grid-template-columns:1fr}.nifty-three-oi .oi-kpis {grid-template-columns:1fr}}
+
+
+.nifty-three-oi .oi-commentary {border:1px solid #5fa99e66}
+.nifty-three-oi .oi-commentary-header {display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;margin-bottom:14px}
+.nifty-three-oi .oi-commentary-header h3 {margin:0}
+.nifty-three-oi .oi-gates,.nifty-three-oi .oi-next-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.nifty-three-oi .oi-gate,.nifty-three-oi .oi-next {border:1px solid #53647766;border-radius:8px;padding:12px;min-width:0}
+.nifty-three-oi .oi-gate p,.nifty-three-oi .oi-next p,.nifty-three-oi .oi-commentary-row p {margin:8px 0 0;line-height:1.5;overflow-wrap:anywhere}
+.nifty-three-oi .oi-entry-guide {border:1px solid #64cbbb88;background:#458b8017;padding:15px;border-radius:8px;margin:14px 0}
+.nifty-three-oi .oi-entry-window {font-size:20px;font-weight:700;color:#8cddd0}
+.nifty-three-oi .oi-entry-guide small {margin-top:10px}
+.nifty-three-oi .oi-commentary-row {padding:12px 0;border-top:1px solid #53647755}
+.nifty-three-oi .oi-commentary-row h4 {margin:0 0 8px}
+.nifty-three-oi .oi-next-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+.nifty-three-oi .oi-late {color:#ffb781;background:#aa512d38}
+.nifty-three-oi td.oi-history-note {white-space:normal;min-width:185px;text-align:left}
+@media(max-width:850px){.nifty-three-oi .oi-gates,.nifty-three-oi .oi-next-grid{grid-template-columns:1fr}}
