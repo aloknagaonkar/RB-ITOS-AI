@@ -15,6 +15,10 @@ import time
 IST = ZoneInfo("Asia/Kolkata")
 UNDERLYING = "NSE_INDEX|Nifty 50"
 WALL = 1_000_000
+TACTICAL_DISTANCE = 150
+ENTRY_DISTANCE = 25
+NET_CONFIRMATION = 600_000  # explicit 6L directional net OI threshold
+COMMENTARY_SCHEMA = 1
 MAX_AGE = 120
 ROOT = Path(__file__).resolve().parents[2]
 HISTORY = ROOT / "data" / "nifty_three_strike_history.json"
@@ -104,14 +108,21 @@ def zones(rows, spot, side):
     eligible = [r for r in rows if (r["strike"] <= spot if is_put else r["strike"] >= spot)
                 and r[f"{side}_oi"] is not None and r[f"{side}_oi"] >= WALL]
     eligible.sort(key=lambda r: (-r[f"{side}_oi"], abs(r["strike"] - spot), r["strike"]))
+    if not eligible:
+        return []
+    nearby = [r for r in eligible if abs(r["strike"] - spot) <= TACTICAL_DISTANCE]
+    active = min(nearby, key=lambda r: (abs(r["strike"] - spot), -r[f"{side}_oi"])) if nearby else eligible[0]
+    further = [r for r in eligible if (r["strike"] < active["strike"] if is_put else r["strike"] > active["strike"])]
+    chosen = [active] + further[:1]
     result = []
-    for r in eligible[:2]:
+    for i, r in enumerate(chosen):
         chg = r[f"{side}_chg"]
         status = ("Unavailable" if chg is None else
                   ("Strengthening (Fresh Put Writing)" if is_put else "Strengthening (Fresh Call Writing)")
                   if chg >= 0 else ("Weakening (Put Unwinding)" if is_put else "Weakening (Call Unwinding / Short Covering)"))
         result.append(dict(strike=r["strike"], oi=r[f"{side}_oi"], change=chg,
-                           distance=abs(spot-r["strike"]), status=status))
+                           distance=abs(spot-r["strike"]), status=status,
+                           role="TACTICAL" if i == 0 and nearby else "FALLBACK" if i == 0 else "POSITIONAL"))
     return result
 
 
@@ -128,58 +139,183 @@ def wait(reason="NO TRADE — Wait for >10L Level + Signal Confirmation"):
     return {"action": "NO TRADE / WAIT", "confidence": None, "reason": reason}
 
 
+def number(v):
+    if v is None:
+        return "—"
+    sign = "-" if v < 0 else ""
+    whole, _, fraction = f"{abs(v):.2f}".partition(".")
+    tail, rest = whole[-3:], whole[:-3]
+    pairs = []
+    while rest:
+        pairs.insert(0, rest[-2:]); rest = rest[:-2]
+    return sign + ",".join(pairs + [tail]) + ("." + fraction.rstrip("0") if fraction.rstrip("0") else "")
+
+
+def lacs(v, signed=False):
+    return "—" if v is None else f"{v/100000:+.1f}L" if signed else f"{v/100000:.2f}L"
+
+
+def cricket_hit(changes):
+    c = changes[0] if changes else None
+    hit = cricket(changes)
+    if hit:
+        count, name = {6:(1,"1 SIX HIT"),4:(2,"2 FOURS HIT"),1:(3,"3 SINGLES HIT")}[hit["score"]]
+        text = f"{hit['direction']} — {name} (" + ", ".join(lacs(v, True) for v in changes[:count]) + ")"
+        return dict(signal_hit=True, cricket_badge_type="HIT", cricket_badge=name, cricket_score=text, direction=hit["direction"])
+    if c is None:
+        return dict(signal_hit=False, cricket_badge_type="UNAVAILABLE", cricket_badge="UNAVAILABLE", cricket_score="No comparable 3-min OI change", direction=None)
+    direction = "BULLISH" if c>0 else "BEARISH" if c<0 else None
+    if abs(c)>=600_000:
+        name, count = "1/2 FOUR BUILDING",1
+    elif abs(c)>=200_000 and len(changes)>1 and changes[1] is not None and abs(changes[1])>=200_000 and c*changes[1]>0:
+        name, count = "2/3 SINGLES BUILDING",2
+    elif abs(c)>=200_000:
+        name, count = "1/3 SINGLE BUILDING",1
+    else:
+        return dict(signal_hit=False, cricket_badge_type="DOT_BALL", cricket_badge="DOT BALL", cricket_score=f"DOT BALL ({lacs(c,True)})", direction=None)
+    return dict(signal_hit=False, cricket_badge_type="BUILDING", cricket_badge=name, cricket_score=name+" ("+", ".join(lacs(v,True) for v in changes[:count])+")", direction=direction)
+
+
+def wall_at(row, side):
+    values = (row or {}).get(side, [])
+    return values[0] if values else None
+
+
+def level_context(row, prev, direction):
+    spot, support, resistance = row["spot"], wall_at(row,"support"), wall_at(row,"resistance")
+    bull = direction == "BULLISH"
+    if not direction or not support or not resistance:
+        return None, None, None
+    prior = wall_at(prev,"resistance" if bull else "support")
+    crossed = prior is not None and (spot > prior["strike"] >= prev["spot"] if bull else spot < prior["strike"] <= prev["spot"])
+    if crossed:
+        return "Chhat Tooti" if bull else "Farsh Toota", prior, abs(spot-prior["strike"])
+    # Retain a same-direction broken wall within a contiguous run; never cross expiry/base/gap.
+    old = (prev or {}).get("break_context")
+    if old and old.get("direction")==direction and (spot>old["wall"]["strike"] if bull else spot<old["wall"]["strike"]):
+        return old["setup"], old["wall"], abs(spot-old["wall"]["strike"])
+    reversal = support if bull else resistance
+    if reversal["distance"]<=30 and reversal["change"] is not None and reversal["change"]>0:
+        return "Farsh Bounce" if bull else "Chhat Rejection", reversal, reversal["distance"]
+    return None,None,None
+
+
+def candidate(row, bull, mode, reference=None):
+    spot=row["spot"]
+    strike=math.floor(spot/50+.5)*50 if mode=="ATM" else (math.floor((spot-25)/50)*50 if bull else math.ceil((spot+25)/50)*50)
+    contract=next((r for r in row["ladder"] if r["strike"]==strike),None)
+    ltp=contract.get("call_ltp" if bull else "put_ltp") if contract else None
+    target_wall=wall_at(row,"resistance" if bull else "support")
+    target=target_wall["strike"] if target_wall else spot+(80 if bull else -80)
+    if (bull and target<=spot) or (not bull and target>=spot):target=spot+(80 if bull else -80)
+    return dict(strike=strike,side="CE" if bull else "PE",ltp=ltp,stop=reference["strike"]+(-20 if bull else 20) if reference else None,target=target)
+
+
+def gate(status,label,detail):
+    return dict(status=status,label=label,detail=detail)
+
+
+def commentary(row, prev, hit, mode):
+    s,r=wall_at(row,"support"),wall_at(row,"resistance")
+    spot=row["spot"]; direction=hit["direction"]; bull=direction=="BULLISH"
+    setup,reference,distance=level_context(row,prev,direction)
+    broke=setup in ("Chhat Tooti","Farsh Toota")
+    # A dot ball can still have a price-level event, but cannot open an entry window.
+    price_setup,price_ref=setup,reference
+    if direction is None:
+        for d in ("BULLISH","BEARISH"):
+            q,w,_=level_context(row,prev,d)
+            if q:price_setup,price_ref=q,w;break
+    if s and r:
+        range_text=f"Active range {number(s['strike'])}–{number(r['strike'])}: Put OI {lacs(s['oi'])} ({number(s['distance'])} pts below), Call OI {lacs(r['oi'])} ({number(r['distance'])} pts above)." + (" Distant positional fallback used." if any(w.get('role')=='FALLBACK' for w in (s,r)) else " Both tactical walls within 150 pts.")
+        distances=f"Support {number(s['distance'])} pts / resistance {number(r['distance'])} pts away."
+    else:
+        range_text="A ≥10L wall is missing on one or both sides; range incomplete."
+        distances=range_text
+    g1=gate("PASS" if price_ref else "FAIL","Price level", f"{price_setup} at {number(price_ref['strike'])}." if price_ref else distances)
+    g2=gate("PASS" if hit["signal_hit"] else "BUILDING" if hit["cricket_badge_type"]=="BUILDING" else "FAIL","Cricket signal",hit["cricket_score"])
+    opposing=reference if broke else r if bull else s
+    leg=next((x for x in row["ladder"] if opposing and x["strike"]==opposing["strike"]),None)
+    change=leg.get("call_chg" if bull else "put_chg") if leg and direction else None
+    unwind=change is not None and change<0
+    net=row["difference"]; net_confirm=direction is not None and net is not None and (net if bull else -net)>=NET_CONFIRMATION
+    both_strong=bool(s and r and s["change"] is not None and r["change"] is not None and s["change"]>=0 and r["change"]>=0)
+    reaction=(unwind or net_confirm) and not (both_strong and not price_ref)
+    g3=gate("PASS" if reaction else "NEUTRAL" if both_strong or direction is None or change is None else "FAIL","Wall OI reaction",
+            (f"{'Call' if bull else 'Put'} unwinding {lacs(change,True)} at {number(opposing['strike'])}." if unwind and reaction else f"Directional net OI {lacs(net,True)} confirms setup (≥6L magnitude)." if net_confirm and reaction else "Both walls strengthening; no confirmed opposing unwind or directional net ≥6L." if both_strong else "Opposing unwind / directional net ≥6L not confirmed."))
+    count=sum(g["status"]=="PASS" for g in (g1,g2,g3))
+    t=stamp(row["time"]).astimezone(IST); nxt=t+timedelta(minutes=3); last=t-timedelta(minutes=3)
+    window=lambda a,b:f"{a:%H:%M}–{b:%H:%M} IST"
+    prior_wall=wall_at(prev,"resistance" if bull else "support") or (r if bull else s)
+    contract=candidate(row,bull,mode,reference or prior_wall) if direction else None
+    cname=f"NIFTY {number(contract['strike'])} {contract['side']}" if contract else "candidate contract"
+    sl=number(contract["stop"]) if contract else "—"; target=number(contract["target"]) if contract else "—"
+    action=wait(); stage="SIDEWAYS / DO NOT ENTER"; candle="No entry candle active"
+    rule=range_text+" Ignore intra-range wicks."; execution="Stay flat — wait for cricket momentum and a ≥10L wall test."
+    note="Strict range | "+hit["cricket_badge"]
+    if hit["cricket_badge_type"]=="UNAVAILABLE":
+        note="No comparable three-minute OI change yet"; rule="Comparison unavailable (opening row, range/expiry change, gap or missing fields)."
+    elif hit["cricket_badge_type"]=="BUILDING":
+        stage="PREPARE ORDER SCREEN"; candle="Watch "+window(t,nxt);rule=f"Momentum building ({hit['cricket_score']}). Keep {cname} ready; do not enter before a hit.";execution=f"Wait for the {nxt:%H:%M} snapshot and a verified ≥10L level test.";note=hit["cricket_badge"]+" | Await full signal"
+    elif hit["signal_hit"] and broke and distance>ENTRY_DISTANCE:
+        stage="LATE / DO NOT CHASE";candle=f"Initial break at {number(reference['strike'])}";rule=f"Spot {number(spot)} is {number(distance)} pts past {number(reference['strike'])}. Late entry risks a pullback.";execution=f"If already in a modeled trade, review trailing SL at {number(reference['strike'])} toward {target}; if flat, wait for a retest.";note=f"{setup} {number(reference['strike'])} | Late, do not chase";action=dict(action="WATCHLIST",confidence="LOW",reason=rule)
+    elif hit["signal_hit"] and setup and count==3 and distance<=ENTRY_DISTANCE and contract and contract["ltp"] is not None and contract["ltp"]>0:
+        stage="ENTRY WINDOW OPEN";candle="Snapshot setup: "+window(last,t);rule=f"Snapshot {setup} at {number(reference['strike'])}; actual completed candle body is not available in PCR OI data. Verify candle close manually; skip wick-only moves.";execution=f"Conditional {'BUY CE' if bull else 'BUY PE'} {cname} (LTP ₹{contract['ltp']:.2f}) | Spot SL {sl} | Target {target}. Only after chart confirmation.";note=f"{setup} {number(reference['strike'])} | Confirm candle close";action=dict(action="BUY CALL (CE)" if bull else "BUY PUT (PE)",confidence="HIGH CONFIDENCE" if row["signal"]["score"] in (4,6) and unwind else "MEDIUM CONFIDENCE",reason=f"{setup}: {number(reference['strike'])} + {row['signal']['label']}"+(" + Call Unwinding" if bull and unwind else " + Put Unwinding" if unwind else " + Net OI confirmation")+" · conditional on chart close",**contract)
+    elif hit["signal_hit"] and prior_wall:
+        close=abs(spot-prior_wall["strike"])<=ENTRY_DISTANCE or (reference is not None and distance<=30)
+        stage="ALERT: WATCH CANDLE CLOSE" if close else "SIGNAL HIT / WAIT FOR LEVEL"
+        candle=("Trigger Candle: " if close else "Watch ")+window(t,nxt)
+        check=("above " if bull else "below ")+number((reference or prior_wall)["strike"])
+        rule=f"Body-close rule: wait for a decisive 3-min close {check}; skip wick-only touches. Confirm all three gates."
+        execution=f"Watch {cname}; review at {nxt:%H:%M} | Spot SL {sl}.";note=hit["cricket_badge"]+" | Watch level and candle close"
+        action=dict(action="WATCHLIST",confidence="LOW",reason=f"{'Bullish' if bull else 'Bearish'} momentum — wait for confirmed level and OI reaction")
+    if t.hour==9 and t.minute<30:
+        stage="EARLY SESSION — WAIT UNTIL 09:30";candle="No entry before 09:30 IST"; execution="Observe only until 09:30 IST; opening volatility guard.";note="Early session | Wait until 09:30";action=dict(action="WATCHLIST",confidence="LOW",reason="EARLY SESSION — Wait until 09:30 AM · "+action["reason"]) if direction else wait("EARLY SESSION — Wait until 09:30 AM")
+    if t.hour*60+t.minute>=930:
+        stage="SESSION END / DO NOT ENTER";candle="No entry candle active";execution="Session close — historical review only.";note="Session end | Historical review only";action=wait("Session closed")
+    if not s or not r:
+        stage="SIDEWAYS / DO NOT ENTER";candle="No entry candle active";rule=range_text;execution="Wait for valid ≥10L levels on both sides.";note="Missing ≥10L walls | Wait for confirmation";action=wait()
+    reason=f"{count}/3 gates passed. {execution}"
+    return dict(**hit, gate_1_level=g1,gate_2_signal=g2,gate_3_oi_reaction=g3,gates_passed_count=count,
+                candle_execution_guide=dict(stage_badge=stage,target_candle_window=candle,chart_rule=rule,execution_action=execution, candle_close_verified=False),
+                market_range_details=range_text+f" PCR {number(row.get('pcr'))}; net 3-strike diff {lacs(net,True)}.",
+                bullish_next_step=f"BUY CE (conditional): Chhat Tooti above {number(r['strike']) if r else 'a ≥10L resistance'} or Farsh bounce within 30 pts; bullish hit + OI reaction + verified candle close.",
+                bearish_next_step=f"BUY PE (conditional): Farsh Toota below {number(s['strike']) if s else 'a ≥10L support'} or Chhat rejection within 30 pts; bearish hit + OI reaction + verified candle close.",
+                why_trade_decision=reason,table_note=note,recommendation=action)
+
+
 def recommendation(row, prev, mode="ITM"):
-    signal = row["signal"]
-    if not signal:
-        return wait()
-    spot = row["spot"]
-    support, resistance = row["support"], row["resistance"]
-    if not support or not resistance:
-        return wait()
-    bull = signal["direction"] == "BULLISH"
-    score = signal["score"]
-    prior = (prev or {}).get("resistance" if bull else "support", [])
-    wall = prior[0] if prior else None
-    opposite = support if bull else resistance
-    reversal = opposite[0] if opposite else None
-    broke = wall is not None and (spot > wall["strike"] if bull else spot < wall["strike"])
-    bounced = reversal is not None and reversal["change"] is not None and reversal["change"] > 0 and (
-        reversal["strike"] <= spot <= reversal["strike"] + 30 if bull else reversal["strike"] - 30 <= spot <= reversal["strike"])
-    # Check unwinding on the actual broken wall, even after it moves to the other side of spot.
-    reference = wall if broke else reversal if bounced else None
-    unwind_level = wall if broke else (resistance[0] if bull and resistance else support[0] if not bull and support else None)
-    unwind_row = next((r for r in row["ladder"] if unwind_level and r["strike"] == unwind_level["strike"]), None)
-    change = unwind_row["call_chg" if bull else "put_chg"] if unwind_row else None
-    unwinding = change is not None and change < 0
-    action = wait()
-    if reference and (support or resistance):
-        confidence = "HIGH CONFIDENCE" if score in (6, 4) and unwinding else "MEDIUM CONFIDENCE" if score in (1, 4) else None
-        if confidence:
-            setup = ("Chhat Tooti" if bull else "Farsh Toota") if broke else ("Farsh Bounce" if bull else "Chhat Rejection")
-            side = "CE" if bull else "PE"
-            strike = math.floor(spot / 50 + .5)*50 if mode == "ATM" else (
-                math.floor((spot - 25)/50)*50 if bull else math.ceil((spot + 25)/50)*50)
-            contract = next((r for r in row["ladder"] if r["strike"] == strike), None)
-            ltp = contract["call_ltp" if bull else "put_ltp"] if contract else None
-            secondary = resistance if bull else support
-            target = secondary[1]["strike"] if len(secondary) > 1 else spot + (80 if bull else -80)
-            # A target must be in the favourable direction; a reversal/breakout never uses a wall behind spot.
-            if (bull and target <= spot) or (not bull and target >= spot):
-                target = spot + (80 if bull else -80)
-            if ltp is None or ltp <= 0:
-                return wait("Recommended contract LTP unavailable")
-            action = {"action": "BUY CALL (CE)" if bull else "BUY PUT (PE)", "confidence": confidence,
-                      "reason": f"{setup}: {reference['strike']:g} + {signal['label']}" + (" + Call Unwinding" if bull and unwinding else " + Put Unwinding" if unwinding else ""),
-                      "strike": strike, "side": side, "ltp": ltp,
-                      "stop": reference["strike"] + (-20 if bull else 20), "target": target}
-    if action["action"] == "NO TRADE / WAIT" and score in (6, 4) and wall and not broke:
-        action = {"action": "WATCHLIST", "confidence": "LOW",
-                  "reason": f"{'Bullish' if bull else 'Bearish'} momentum building — wait for {'breakout above' if bull else 'breakdown below'} {wall['strike']:g}"}
-    if action["action"] != "NO TRADE / WAIT" and stamp(row["time"]).astimezone(IST).hour == 9 and stamp(row["time"]).astimezone(IST).minute < 30:
-        action.update(action="WATCHLIST", reason="EARLY SESSION — Wait until 09:30 AM · " + action["reason"])
-        for key in ("strike", "side", "ltp", "stop", "target"):
-            action.pop(key, None)
-    return action
+    hit=cricket_hit([row.get("change")])
+    if row.get("signal"):
+        hit.update(signal_hit=True,cricket_badge_type="HIT",direction=row["signal"]["direction"],cricket_badge={6:"1 SIX HIT",4:"2 FOURS HIT",1:"3 SINGLES HIT"}[row["signal"]["score"]])
+        hit["cricket_score"]=row["signal"]["label"]
+    return commentary(row,prev,hit,mode)["recommendation"]
+
+
+def consecutive(row, prev):
+    return bool(prev and prev["base"]==row["base"] and prev["expiry"]==row["expiry"] and stamp(row["time"])-stamp(prev["time"])==timedelta(minutes=3))
+
+
+def enrich(row, rows):
+    for side, leg in (("support","put"),("resistance","call")):
+        walls=zones(row["ladder"],row["spot"],leg)
+        row[side]=walls
+        row["active_"+side]=walls[0] if walls else None
+        row["major_"+side]=walls[1] if len(walls)>1 else None
+    prev=rows[-1] if rows and consecutive(row,rows[-1]) else None
+    changes=[row["change"] if prev else None]
+    if prev:
+        changes.append(prev["change"])
+        if len(rows)>1 and consecutive(prev,rows[-2]):changes.append(rows[-2]["change"])
+    row["signal"]=cricket(changes)
+    hit=cricket_hit(changes)
+    setup,wall,_=level_context(row,prev,hit["direction"])
+    row["break_context"]=dict(direction=hit["direction"],setup=setup,wall=wall) if setup in ("Farsh Toota","Chhat Tooti") else None
+    row["market_commentary"]=commentary(row,prev,hit,"ITM")
+    row["market_commentary_atm"]=commentary(row,prev,hit,"ATM")
+    row["recommendations"]={"ITM":row["market_commentary"]["recommendation"],"ATM":row["market_commentary_atm"]["recommendation"]}
+    row.update(cricket_score=hit["cricket_score"],candle_action=row["market_commentary"]["candle_execution_guide"]["stage_badge"],table_note=row["market_commentary"]["table_note"],commentary_schema=COMMENTARY_SCHEMA)
+    return row
 
 
 def make_row(snapshot, observation_id, at, base, rows):
@@ -196,15 +332,7 @@ def make_row(snapshot, observation_id, at, base, rows):
     prev = rows[-1] if rows else None
     contiguous = prev and prev["base"] == base and prev["expiry"] == row["expiry"] and stamp(row["time"]) - stamp(prev["time"]) == timedelta(minutes=3)
     row["change"] = diff(row["difference"], prev["difference"]) if contiguous else None
-    changes = [row["change"]]
-    if contiguous:
-        for prior in reversed(rows[-2:]):
-            if prior["base"] != base or prior["expiry"] != row["expiry"] or stamp(row["time"]) - stamp(prior["time"]) != timedelta(minutes=3*len(changes)):
-                break
-            changes.append(prior["change"])
-    row["signal"] = cricket(changes)
-    row["recommendations"] = {mode: recommendation(row, prev if contiguous else None, mode) for mode in ("ITM", "ATM")}
-    return row
+    return enrich(row, rows)
 
 
 def _source_query(db, at, full=False):
@@ -272,11 +400,18 @@ class History:
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
 
-    def load(self, at):
+    def load(self, at, persist_migration=False):
         day = clock(at).date().isoformat()
         state = json.loads(self.path.read_text()) if self.path.exists() else {}
         if state.get("date") != day:
             return {"date": day, "base": None, "rows": []}
+        if any(r.get("commentary_schema") != COMMENTARY_SCHEMA for r in state["rows"]):
+            earlier=[]
+            for row in state["rows"]:
+                enrich(row,earlier)
+                earlier.append(row)
+            if persist_migration:
+                self.save(state)
         return state
 
     def save(self, state):
@@ -294,7 +429,7 @@ class History:
     def capture(self, engine, at=None, base=None):
         at = clock(at)
         with self.locked():
-            state = self.load(at)
+            state = self.load(at, persist_migration=True)
             if self.path.exists() and not state["rows"]:
                 self.save(state)
             if not market_open(at):
@@ -330,7 +465,7 @@ class History:
             reason = "MARKET_CLOSED" if not market_open(at) else "STALE_OR_MISSING_PCR_DATA" if (
                 not latest or not 0 <= (at - stamp(latest["observed_at"])).total_seconds() <= MAX_AGE) else "AVAILABLE"
         return {"date": state["date"], "base": state["base"], "status": reason,
-                "latest": latest, "rows": list(reversed(state["rows"])),
+                "latest": latest, "market_commentary": latest.get("market_commentary") if latest else None, "rows": list(reversed(state["rows"])),
                 "outside_range": bool(latest and not state["base"] <= latest["spot"] <= state["base"]+100)}
 
     def data(self, at=None, engine=None):
