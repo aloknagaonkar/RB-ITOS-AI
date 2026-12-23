@@ -16,9 +16,17 @@ def history(request):
 
 
 @router.get("/api/nifty-three-strike-oi/data")
-def data(request: Request):
+def data(request: Request, session_date: str | None = None):
     try:
+        if session_date is not None:
+            return history(request).replay(session_date)
         return history(request).data(engine=request.app.state.engine)
+    except ValueError:
+        if session_date is not None:
+            raise HTTPException(422, "Invalid previous IST session date") from None
+        raise HTTPException(503, "Three-strike history unavailable") from None
+    except FileNotFoundError:
+        raise HTTPException(404, "Session history not available") from None
     except Exception:
         raise HTTPException(503, "Three-strike history unavailable") from None
 
@@ -47,3 +55,4 @@ def page():
     if not index.is_file():
         raise HTTPException(404, "Frontend build unavailable")
     return FileResponse(index)
+
