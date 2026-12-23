@@ -14,6 +14,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
@@ -64,27 +65,68 @@ def check_protected(before):
     for u,p in before.items():need(pid(u)==p,'PROTECTED_PID_CHANGED: '+u)
 
 
-def get(path):
-    with urlopen('http://127.0.0.1:8123'+path,timeout=10) as r:
-        need(r.status==200,'HTTP_NOT_200: '+path)
-        return json.loads(r.read())
+TRANSIENT_HTTP={429,502,503,504}
+RETRY_DELAYS=(2,4,8,8,8)
+
+
+def request(path, attempts=6):
+    """Retry only transient transport/HTTP failures, with endpoint-specific logs."""
+    for i in range(attempts):
+        try:
+            with urlopen('http://127.0.0.1:8123'+path,timeout=10) as r:
+                need(r.status==200,'HTTP_NOT_200: '+path)
+                return r.read()
+        except HTTPError as exc:
+            reason='HTTP '+str(exc.code)
+            retry=exc.code in TRANSIENT_HTTP
+            exc.close()
+            if not retry or i+1==attempts:
+                raise RuntimeError('ROUTE_FAILED: '+path+' '+reason) from exc
+        except (URLError,TimeoutError,ConnectionError) as exc:
+            reason=type(exc).__name__
+            if i+1==attempts:
+                raise RuntimeError('ROUTE_FAILED: '+path+' '+reason) from exc
+        delay=RETRY_DELAYS[min(i,len(RETRY_DELAYS)-1)]
+        print(f'ROUTE_RETRY: {path} {reason} attempt={i+1}/{attempts} wait={delay}s',flush=True)
+        time.sleep(delay)
+
+
+def get(path, attempts=6):
+    data=json.loads(request(path,attempts))
+    print('ROUTE_HTTP_200:',path,flush=True)
+    return data
 
 
 def api_ready():
-    error=None
-    for _ in range(30):
-        try:
-            h=get('/api/health');need(h.get('status')=='ok' and h.get('execution')=='not_enabled','API_EXECUTION_SAFETY_CHANGED')
-            return
-        except Exception as exc:
-            error=exc;time.sleep(1)
-    raise RuntimeError('API_NOT_READY') from error
+    h=get('/api/health',attempts=12)
+    # A safety-contract change is never retryable.
+    need(h.get('status')=='ok' and h.get('execution')=='not_enabled','API_EXECUTION_SAFETY_CHANGED')
 
 
 def smoke():
     api_ready()
-    for route in ROUTES[1:]:get(route)
-    return get(ROUTES[-1])
+    data=None
+    for route in ROUTES[1:]:data=get(route)
+    return data
+
+
+def core_recovery():
+    """Recover only our targets; never loop systemctl restart on a failed probe."""
+    # Explicit stop/reset/start clears a systemd start-limit-hit without changing
+    # unit configuration or touching unrelated services.
+    system('stop',API)
+    system('reset-failed',API)
+    system('start',API)
+    api_ready()
+    pid(API)
+    request('/')
+    print('ROLLBACK_API_RECOVERY_PASS',flush=True)
+    system('reset-failed',OI)
+    system('start',OI)
+    pid(OI)
+    get(ROUTES[-1])
+    request('/nifty-three-strike-oi')
+    print('ROLLBACK_OI_RECOVERY_PASS',flush=True)
 
 
 def atomic(path,raw,mode):
@@ -191,7 +233,7 @@ def main():
         touched=False;cleanup=True
         try:
             source_matches(live,package);need(frontend_inputs(live/'frontend')==inputs,'FRONTEND_INPUTS_CHANGED')
-            check_protected(other);api_ready()
+            check_protected(other);smoke()
             touched=True;system('stop',OI)
             for rel in BASE:atomic(live/rel,(package/rel).read_bytes(),stat.S_IMODE((backup/rel).stat().st_mode))
             os.replace(dist,old_dir);os.replace(candidate/'new',dist)
@@ -202,14 +244,14 @@ def main():
             history_parity(latest_history,dict(date=data['date'],rows=data['rows']),allow_latest_replace=True)
             need(all('market_commentary' in row and 'table_note' in row for row in data['rows']),'NEW_COMMENTARY_MISSING')
             if data.get('latest'):need(data.get('market_commentary') is not None,'LATEST_COMMENTARY_MISSING')
-            with urlopen('http://127.0.0.1:8123/nifty-three-strike-oi',timeout=10) as response:need(response.status==200,'NEW_PAGE_UNAVAILABLE')
+            request('/nifty-three-strike-oi')
             assets=list((dist/'assets').glob('NiftyThreeStrikeOi-*'))
             need(any(a.suffix=='.js' for a in assets) and any(a.suffix=='.css' for a in assets),'NEW_FEATURE_ASSETS_MISSING')
             for asset in assets:
-                with urlopen('http://127.0.0.1:8123/assets/'+asset.name,timeout=10) as response:
-                    need(response.status==200 and hashlib.sha256(response.read()).hexdigest()==sha(asset),'NEW_ASSET_UNAVAILABLE')
+                need(hashlib.sha256(request('/assets/'+asset.name)).hexdigest()==sha(asset),'NEW_ASSET_UNAVAILABLE: '+asset.name)
             print(json.dumps(dict(status='DEPLOYMENT_PASS',rows_before=len(latest_history.get('rows',[])),rows_after=len(data['rows']),data_status=data['status'],api_pid=pid(API),oi_pid=pid(OI),other_service_pids_unchanged=True,history_backup=str(backup/'history-before.json'),latest_commentary=data.get('market_commentary')),indent=2),flush=True)
-        except BaseException:
+        except BaseException as original:
+            print('ACTIVATION_ERROR:',type(original).__name__,str(original),flush=True)
             if touched:
                 cleanup=False  # retain both candidate and backup if rollback itself fails
                 print('ROLLBACK_ATTEMPT',flush=True)
@@ -218,8 +260,18 @@ def main():
                 if old_dir.exists():
                     if dist.exists():os.replace(dist,candidate/'failed')
                     os.replace(old_dir,dist)
-                system('restart',API);api_ready();system('start',OI);smoke();check_protected(other)
+                source_matches(live,package)
+                print('ROLLBACK_FILES_RESTORED',flush=True)
+                core_recovery()
                 cleanup=True
+                print('ROLLBACK_CORE_PASS — HISTORY NEVER REWOUND',flush=True)
+                # A route-level failure after recovery is reported, not used to
+                # restart the API a second time.
+                try:
+                    smoke();check_protected(other)
+                except Exception as exc:
+                    print('ROLLBACK_ADDITIONAL_HEALTH_CHECK_FAILED:',str(exc),flush=True)
+                    raise RuntimeError('ROLLBACK_CORE_RECOVERED_ADDITIONAL_CHECK_FAILED') from exc
                 print('ROLLBACK_PASS — HISTORY NEVER REWOUND',flush=True)
             raise
         finally:
