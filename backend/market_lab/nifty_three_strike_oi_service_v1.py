@@ -5,7 +5,7 @@ import json
 import math
 import os
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from contextlib import contextmanager
@@ -18,7 +18,7 @@ WALL = 1_000_000
 TACTICAL_DISTANCE = 150
 ENTRY_DISTANCE = 25
 NET_CONFIRMATION = 600_000  # explicit 6L directional net OI threshold
-COMMENTARY_SCHEMA = 1
+COMMENTARY_SCHEMA = 2
 MAX_AGE = 120
 ROOT = Path(__file__).resolve().parents[2]
 HISTORY = ROOT / "data" / "nifty_three_strike_history.json"
@@ -296,6 +296,62 @@ def consecutive(row, prev):
     return bool(prev and prev["base"]==row["base"] and prev["expiry"]==row["expiry"] and stamp(row["time"])-stamp(prev["time"])==timedelta(minutes=3))
 
 
+def market_outlook(row, prev, hit, snapshot_count):
+    """Display-only conditional outlook; never changes the existing trade gates."""
+    s,r=wall_at(row,"support"),wall_at(row,"resistance")
+    spot=row["spot"]
+    def result(label,tone,outlook):
+        return dict(market_bias=dict(label=label,tone=tone),outlook_ahead=outlook)
+    sup=number(s["strike"]) if s else "support unavailable"
+    res=number(r["strike"]) if r else "resistance unavailable"
+    t=stamp(row["time"]).astimezone(IST)
+    if t.hour*60+t.minute<570 or snapshot_count<2:
+        return result("OPENING WARMUP (Wait until 09:30)","WARMUP",
+            f"Opening spreads and initial >10L walls are still forming ({sup} vs {res}). Wait until 09:30 AM IST and at least two snapshots for reliable 3-minute velocity.")
+    if not s or not r:
+        return result("CHOPPY / RANGE-BOUND","CHOPPY","A qualifying wall is missing; wait for both ≥10L levels and comparable OI before assessing either direction.")
+    def target(bull, beyond):
+        key="call_oi" if bull else "put_oi"
+        eligible=[x["strike"] for x in row["ladder"] if x.get(key) is not None and x[key]>=WALL
+                  and (x["strike"]>beyond if bull else x["strike"]<beyond)]
+        return number(min(eligible) if bull else max(eligible)) if eligible else number(beyond+(80 if bull else -80))+" (80-pt fallback)"
+    for bull in (True,False):
+        direction="BULLISH" if bull else "BEARISH"
+        setup,wall,_=level_context(row,prev,direction)
+        if hit["signal_hit"] and hit["direction"]==direction and setup==("Chhat Tooti" if bull else "Farsh Toota"):
+            broken=number(wall["strike"]); sl=number(wall["strike"]+(-20 if bull else 20))
+            dest=target(bull,max(spot,wall["strike"]) if bull else min(spot,wall["strike"]))
+            if bull:
+                return result("BULLISH BREAKOUT ACTIVE",direction,f"Bullish snapshot breakout active above {broken}. Holding above {sl} favors continuation toward {dest}; slipping back below {sl} invalidates the breakout. Verify the 3-min candle close.")
+            return result("BEARISH BREAKDOWN ACTIVE",direction,f"Bearish snapshot breakdown active below {broken}. Staying below {sl} favors continuation toward {dest}; reclaiming {sl} invalidates the breakdown. Verify the 3-min candle close.")
+    c=row.get("change") if prev else None
+    p=prev.get("change") if prev else None
+    inside=s["strike"]<=spot<=r["strike"]
+    flipped=c is not None and p is not None and c*p<0
+    strong=all(w.get("change") is not None and w["change"]>0 for w in (s,r))
+    choppy=inside and strong and (hit["cricket_badge_type"]=="DOT_BALL" or flipped)
+    bull=inside and ((hit["cricket_badge_type"]=="BUILDING" and hit["direction"]=="BULLISH") or (r["change"] is not None and r["change"]<0))
+    bear=inside and ((hit["cricket_badge_type"]=="BUILDING" and hit["direction"]=="BEARISH") or (s["change"] is not None and s["change"]<0))
+    if not choppy and bull and not bear:
+        return result("BULLISH MOMENTUM BUILDING","BULLISH",f"Bullish pressure is building ({hit['cricket_score']}), testing {res} ({number(r['distance'])} pts above). A 3-min close above {res} opens a move toward {target(True,r['strike'])}; failure to break keeps price range-bound toward {sup}.")
+    if not choppy and bear and not bull:
+        return result("BEARISH MOMENTUM BUILDING","BEARISH",f"Bearish pressure is building ({hit['cricket_score']}), pressing against {sup} ({number(s['distance'])} pts below). A 3-min close below {sup} opens a move toward {target(False,s['strike'])}; holding {sup} favors a bounce back toward {res}.")
+    reason="conflicting 3-min OI shifts" if choppy or (bull and bear) else "no confirmed directional breakout"
+    return result("CHOPPY / RANGE-BOUND","CHOPPY",f"Nifty is between {sup} ({lacs(s['oi'])}) and {res} ({lacs(r['oi'])}) with {reason}. Expect sideways chop until either {res} or {sup} breaks on a 3-min close.")
+
+
+def base_guidance(base,spot,bases):
+    if base is None or spot is None:
+        return None
+    distance=max(base-spot,spot-(base+100),0)
+    new=math.floor(spot/100)*100
+    if distance==0:
+        return dict(tone="INSIDE",distance=0,label="Spot inside locked range",suggested_base=None,can_shift=False)
+    if distance<100:
+        return dict(tone="KEEP",distance=distance,label=f"Spot {number(distance)} pts outside — Keep {number(base)}–{number(base+100)} locked to track wall unwinding",suggested_base=None,can_shift=False)
+    return dict(tone="SHIFT",distance=distance,label=f"Spot {number(distance)} pts outside — Recommended: Shift Base Strike to {number(new)}–{number(new+100)}",suggested_base=new,can_shift=new in bases)
+
+
 def enrich(row, rows):
     for side, leg in (("support","put"),("resistance","call")):
         walls=zones(row["ladder"],row["spot"],leg)
@@ -313,6 +369,10 @@ def enrich(row, rows):
     row["break_context"]=dict(direction=hit["direction"],setup=setup,wall=wall) if setup in ("Farsh Toota","Chhat Tooti") else None
     row["market_commentary"]=commentary(row,prev,hit,"ITM")
     row["market_commentary_atm"]=commentary(row,prev,hit,"ATM")
+    outlook=market_outlook(row,prev,hit,len(rows)+1)
+    row.update(outlook)
+    row["market_commentary"].update(outlook)
+    row["market_commentary_atm"].update(outlook)
     row["recommendations"]={"ITM":row["market_commentary"]["recommendation"],"ATM":row["market_commentary_atm"]["recommendation"]}
     row.update(cricket_score=hit["cricket_score"],candle_action=row["market_commentary"]["candle_execution_guide"]["stage_badge"],table_note=row["market_commentary"]["table_note"],commentary_schema=COMMENTARY_SCHEMA)
     return row
@@ -400,28 +460,80 @@ class History:
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
 
-    def load(self, at, persist_migration=False):
-        day = clock(at).date().isoformat()
-        state = json.loads(self.path.read_text()) if self.path.exists() else {}
-        if state.get("date") != day:
-            return {"date": day, "base": None, "rows": []}
+    def archive_path(self, day):
+        if date.fromisoformat(day).isoformat()!=day:
+            raise ValueError("Invalid IST date")
+        return self.path.with_name(f"{self.path.stem}_{day}.json")
+
+    def available_dates(self):
+        days=set()
+        if self.path.exists():
+            current=json.loads(self.path.read_text()).get("date")
+            if current:
+                self.archive_path(current)
+                days.add(current)
+        for p in self.path.parent.glob(self.path.stem+"_*.json"):
+            day=p.stem[len(self.path.stem)+1:]
+            try:
+                if p.is_file() and not p.is_symlink() and self.archive_path(day)==p:
+                    days.add(day)
+            except ValueError:
+                continue
+        return sorted(days,reverse=True)
+
+    def migrate(self,state):
         if any(r.get("commentary_schema") != COMMENTARY_SCHEMA for r in state["rows"]):
             earlier=[]
             for row in state["rows"]:
                 enrich(row,earlier)
                 earlier.append(row)
-            if persist_migration:
-                self.save(state)
+            return True
+        return False
+
+    def load(self, at, persist_migration=False):
+        day = clock(at).date().isoformat()
+        state = json.loads(self.path.read_text()) if self.path.exists() else {}
+        if state.get("date") != day:
+            if persist_migration and state.get("date"):
+                old=state["date"]
+                if old>=day:
+                    raise ValueError("History date ahead of IST session")
+                archive=self.archive_path(old)
+                if archive.exists():
+                    if archive.is_symlink() or json.loads(archive.read_text())!=state:
+                        raise ValueError("Existing daily archive differs; refusing overwrite")
+                else:
+                    self.save(state,path=archive)
+            return {"date": day, "base": None, "rows": []}
+        if self.migrate(state) and persist_migration:
+            self.save(state)
         return state
 
-    def save(self, state):
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".three-strike-")
+    def replay(self, day, at=None):
+        at=clock(at)
+        path=self.archive_path(day)
+        if day>=at.date().isoformat():
+            raise ValueError("Replay requires a previous IST date")
+        with self.locked():
+            state=json.loads(self.path.read_text()) if self.path.exists() else {}
+            if state.get("date")!=day:
+                if not path.is_file() or path.is_symlink():
+                    raise FileNotFoundError("Date not archived")
+                state=json.loads(path.read_text())
+            if state.get("date")!=day:
+                raise ValueError("Archive date mismatch")
+            self.migrate(state)
+            return self.view(state,at,"REPLAY")
+
+    def save(self, state, path=None):
+        path=path or self.path
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".three-strike-")
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump(state, f, allow_nan=False, separators=(",", ":"))
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, self.path)
+            os.replace(tmp, path)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
@@ -466,7 +578,9 @@ class History:
                 not latest or not 0 <= (at - stamp(latest["observed_at"])).total_seconds() <= MAX_AGE) else "AVAILABLE"
         return {"date": state["date"], "base": state["base"], "status": reason,
                 "latest": latest, "market_commentary": latest.get("market_commentary") if latest else None, "rows": list(reversed(state["rows"])),
-                "outside_range": bool(latest and not state["base"] <= latest["spot"] <= state["base"]+100)}
+                "outside_range": bool(latest and not state["base"] <= latest["spot"] <= state["base"]+100),
+                "base_guidance": base_guidance(state["base"],latest["spot"],latest.get("bases",[])) if latest else None,
+                "available_dates": self.available_dates(), "replay": reason=="REPLAY"}
 
     def data(self, at=None, engine=None):
         at = clock(at)
