@@ -1,0 +1,17 @@
+[Unit]
+Description=HILEGA E08 independent observation session lifecycle
+After=hilega-api.service hilega-policy-observer.service
+# Do not require, restart or stop any shared service.
+
+[Service]
+Type=simple
+WorkingDirectory=%h/RB-ITOS-AI
+ExecStart=%h/RB-ITOS-AI/.venv/bin/python -I -B -u %h/RB-ITOS-AI/scripts/hilega_e08_lifecycle_v1.py --watch
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+Nice=10
+
+[Install]
+WantedBy=default.target
