@@ -166,6 +166,122 @@ def combined_live_status():
     except (OSError,ValueError,TypeError,KeyError):
         return dict(base,status="VALIDATOR_EVIDENCE_UNAVAILABLE")
 
+def _verified_audit_http_error(exc, fallback):
+    # Only the explicit shared reader-slot contention is retryable.
+    import re
+    reason = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r"[A-Z0-9_]{3,80}", str(exc)) else type(exc).__name__
+    if isinstance(exc, ValueError) and reason == "AUDIT_READER_BUSY":
+        return HTTPException(503, "E08_AUDIT_BUSY", headers={"Retry-After": "1"})
+    return HTTPException(409, fallback, headers={"X-E08-Audit-Reason": reason})
+
+
+def _read_validation_monitor(path, session, current):
+    """Read only the bounded, private monitor publication; never scan a ledger."""
+    import stat, re
+    from datetime import datetime
+    base = dict(observation_only=True, execution_enabled=False, broker_orders_sent=False, session=session)
+    try:
+        if date.fromisoformat(session).isoformat() != session:
+            raise ValueError("SESSION_INVALID")
+        if any(x.is_symlink() for x in (path, *path.parents)):
+            raise ValueError("MONITOR_PATH_INVALID")
+        if not path.exists():
+            return dict(base, status="MONITOR_NOT_INSTALLED")
+        st = path.stat()
+        parent = path.parent.stat()
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077
+                or parent.st_uid != os.getuid() or parent.st_mode & 0o077 or st.st_size > 2*1024*1024):
+            raise ValueError("MONITOR_FILE_INVALID")
+        with path.open("rb") as f:
+            raw = f.read(2*1024*1024+1)
+        if len(raw)>2*1024*1024:
+            raise ValueError("MONITOR_FILE_LIMIT")
+        data=json.loads(raw)
+        if data.get("monitor")!="HILEGA_E08_READ_ONLY_VALIDATION_V1" or data.get("broker_execution_changed_by_monitor") is not False:
+            raise ValueError("MONITOR_CONTRACT_INVALID")
+        stamp=datetime.fromisoformat(data["checked_at"])
+        age=(current-stamp).total_seconds()
+        if data.get("session")!=session or data.get("api_session")!=session:
+            return dict(base,status="MONITOR_SESSION_MISMATCH",checked_at=data["checked_at"])
+        if not 0<=age<=90:
+            return dict(base,status="MONITOR_STALE",checked_at=data["checked_at"])
+        if data.get("health") not in ("SESSION_COMPLETE","FEED_READY","FEED_NOT_READY","VALIDATION_REVIEW_REQUIRED"):
+            return dict(base,status="MONITOR_SOURCE_UNAVAILABLE",checked_at=data["checked_at"])
+        rows=data["trades"]
+        if not isinstance(rows,dict) or len(rows)>1000:
+            raise ValueError("MONITOR_TRADES_INVALID")
+        counts={"CE":0,"PE":0}
+        for tid,row in rows.items():
+            if (not isinstance(tid,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}-E08C-\d{3,6}",tid)
+                    or tid[:10]!=session or row.get("trade_id")!=tid or row.get("side") not in counts):
+                raise ValueError("MONITOR_TRADE_ID_INVALID")
+            a=row.get("audit") or {}
+            if a.get("e08_exit_verified") is True:
+                if (row.get("closed") is not True or a.get("chain_verified") is not True or a.get("exit_reason")!="E08_SPOT_TRAILING"):
+                    raise ValueError("MONITOR_EXIT_PROOF_INVALID")
+                counts[row["side"]]+=1
+        if data.get("verified_e08_exits")!=sum(counts.values()):
+            raise ValueError("MONITOR_COUNT_MISMATCH")
+        current_trade=None
+        cv=data.get("current_validation")
+        if cv is not None:
+            tid=cv["trade_id"]
+            row=rows.get(tid)
+            if tid!=data.get("active_trade_id") or not row or row["side"]!=cv["side"] or row.get("closed") is True:
+                raise ValueError("MONITOR_ACTIVE_ID_MISMATCH")
+            live=row.get("live") or {}
+            if row.get("validation_issue"):
+                live={}
+                cv={**cv,"phase":"VALIDATION_REVIEW_REQUIRED","reference_spot":None,"activation_level":None,"trailing_stop":None,"audit_chain_verified":False}
+
+            current_trade={k:cv.get(k) for k in ("trade_id","side","phase","block_reason","reference_spot","activation_level",
+                "trailing_stop","audit_chain_verified","validation_issue")}
+            current_trade.update({k:live.get(k) for k in ("current_spot","favourable_excursion","last_spot_at")})
+        return dict(base,status="MONITOR_AVAILABLE",checked_at=data["checked_at"],health=data.get("health"),
+                    spot_ready=data.get("spot_ready"),verified_exit_counts=counts,current_validation=current_trade,
+                    closed_audits_pending=data.get("closed_audits_pending"),review_required_count=len(data.get("review_required_trades",[])),
+                    full_session_continuity_verified=data.get("full_session_continuity_verified") is True)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        return dict(base,status="MONITOR_UNAVAILABLE")
+
+
+@router.get("/combined-live/monitor-status")
+def combined_live_monitor_status(session: str):
+    from datetime import datetime, timezone
+    return _read_validation_monitor(Path.home()/".local/state/hilega-e08-validation/STATUS.json",session,datetime.now(timezone.utc))
+
+
+@router.get("/combined-live/candle-audit")
+def combined_live_candle_audit(session: str, checkpoint: str):
+    """Exact completed-candle evaluation for the primary strategy, on demand."""
+    from .hilega_e08_candle_audit_v1 import scan, checkpoint_time
+    from .hilega_e08_trade_audit_v1 import readonly
+    primary = "HILEGA_LIVE_SHADOW_ROUTE_EXITS_PLUS_E08_20_20"
+    try:
+        if len(session) != 10 or date.fromisoformat(session).isoformat() != session:
+            raise ValueError("INVALID_SESSION")
+        checkpoint_time(session, checkpoint)
+        pointer = repo() / "config/hilega-e08-combined-live-view.json"
+        if pointer.is_symlink() or not pointer.is_file() or pointer.stat().st_size > 4096:
+            raise ValueError("VIEW_POINTER_INVALID")
+        raw = pointer.read_bytes()
+        cfg = json.loads(raw)
+        # Reuse the full private-path, safety, strategy-version and freshness
+        # checks. Do not open a path named by the caller.
+        view = combined_live_status()
+        if (pointer.is_symlink() or pointer.stat().st_size > 4096 or pointer.read_bytes() != raw
+                or cfg.get("session") != session or cfg.get("strategy_mode") != primary
+                or view.get("session") != session or view.get("strategy_mode") != primary
+                or view.get("observation_only") is not True or view.get("execution_enabled") is not False
+                or view.get("status") not in ("VALIDATING_ACTIVE_MODEL_EXITS", "SESSION_REVIEW_COMPLETE")):
+            raise ValueError("PRIMARY_VIEW_UNAVAILABLE")
+        path = Path(cfg["report_directory"]) / "combined-20-20/e08-independent-review.sqlite3"
+        with readonly(path) as db:
+            return scan(db, session, view["strategy_version"], checkpoint, view["selected"])
+    except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
+        raise _verified_audit_http_error(exc, "PRIMARY_CANDLE_AUDIT_UNAVAILABLE") from None
+
+
 @router.get("/combined-live/trade-audit")
 def combined_live_trade_audit(trade_id:str):
     """Reconstruct trailing changes for the exact combined owner, not broker orders."""
@@ -199,7 +315,7 @@ def combined_live_trade_audit(trade_id:str):
         result.update(live_status=view["status"],live_confirmed=view["enabled"],read_at=datetime.now(timezone.utc).isoformat())
         return result
     except (ValueError,OSError,KeyError,TypeError,sqlite3.Error) as exc:
-        raise HTTPException(409,"COMBINED_TRADE_AUDIT_UNAVAILABLE") from None
+        raise _verified_audit_http_error(exc, "COMBINED_TRADE_AUDIT_UNAVAILABLE") from None
 
 @router.get("/native-shadow/trade-audit")
 def native_shadow_trade_audit(position_id:str|None=None,entry_at:str|None=None,side:str|None=None):
@@ -222,8 +338,8 @@ def native_shadow_trade_audit(position_id:str|None=None,entry_at:str|None=None,s
         except (OSError,ValueError,TypeError,KeyError):pass
         result.update(live_confirmed=live,read_at=datetime.now(timezone.utc).isoformat())
         return result
-    except (ValueError,OSError,KeyError,TypeError,sqlite3.Error):
-        raise HTTPException(409,"MATCHED_TRADE_AUDIT_UNAVAILABLE") from None
+    except (ValueError,OSError,KeyError,TypeError,sqlite3.Error) as exc:
+        raise _verified_audit_http_error(exc, "MATCHED_TRADE_AUDIT_UNAVAILABLE") from None
 
 
 @router.get("/combined-history/session")

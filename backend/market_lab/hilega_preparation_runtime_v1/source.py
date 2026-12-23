@@ -14,7 +14,9 @@ from .atomic_binding import source_transaction, bind_disabled_request
 from market_lab.hilega_nifty_option_price_grid_v1 import PROFILE
 from .evidence import FLAGS,Blocked,need,evaluate,validate,digest,day,aware,readonly
 from market_lab.hilega_production_foundation.core import Service,encode
-from market_lab.hilega_production_simulator_bridge_v1 import verified_records,accepted,POLICY,VERSION
+from market_lab.hilega_production_simulator_bridge_v1 import accepted,POLICY,VERSION
+from market_lab.hilega_verified_audit_reader_v2_2 import VerifiedAuditReaderV22
+from market_lab.hilega_verified_audit_snapshot_v1 import JournalError
 from market_lab.hilega_production_bridge_health_v1 import source_timestamp
 
 
@@ -62,6 +64,8 @@ class Source:
         need(type(service) is Service,'INSTALLED_CONTROLLER_SERVICE_REQUIRED')
         self.s=service;self.run_id=run_id;self.provider=provider or configured_evidence
         self.checkpoint=lambda stage:None
+        self._audit_reader=VerifiedAuditReaderV22()
+        self._verified_source_at=None
         with self.s.store.lock():
             need(route()=='PREPARATION_ONLY','PREPARATION_ROUTE_REQUIRED')
             ensure_route(self.s.store)
@@ -270,17 +274,51 @@ class Source:
             finally:fcntl.flock(lock,fcntl.LOCK_UN)
 
     def _run_source_once(self,path):
-        records=verified_records(path);source=str(Path(path).resolve())
-        source_at=source_timestamp(records,POLICY,VERSION)
+        source=str(Path(path).resolve())
+        reader=self._audit_reader
+        try:
+            batch=reader.scan(source)
+        except JournalError as exc:
+            raise Blocked(str(exc)) from None
+        try:
+            source_at=source_timestamp(batch.records,POLICY,VERSION)
+            if self._verified_source_at is not None and (
+                source_at is None or aware(source_at)<=aware(self._verified_source_at)
+            ):
+                source_at=self._verified_source_at
+            result=self._consume_verified(batch,reader.cursor,source,source_at)
+            # Do not acknowledge until the existing SQLite checkpoint has
+            # successfully exited its transaction and matches the verified tip.
+            with self.s.store.lock(),self.s.store.db() as db:
+                saved=db.execute('SELECT data FROM preparation_source WHERE id=1').fetchone()
+                need(saved is not None and json.loads(saved[0])==dict(
+                    path=source,sequence=batch.cursor.sequence,hash=batch.cursor.record_hash),
+                    'SOURCE_DURABLE_CHECKPOINT_MISMATCH')
+            reader.commit(batch)
+            self._verified_source_at=source_at
+            return result
+        except BaseException:
+            reader.discard(batch)
+            raise
+
+    def _consume_verified(self,batch,acknowledged,source,source_at):
+        records=batch.records
+        offset=acknowledged.sequence if acknowledged else 0
         with self.s.store.lock(),self.s.store.db() as db:
             previous=db.execute('SELECT data FROM preparation_source WHERE id=1').fetchone()
             previous=json.loads(previous[0]) if previous else None
             if previous is None:
-                self._cursor(db,dict(path=source,sequence=len(records),hash=records[-1]['record_hash'] if records else None))
+                need(acknowledged is None,'SOURCE_DURABLE_CHECKPOINT_MISSING')
+                self._cursor(db,dict(path=source,sequence=batch.cursor.sequence,hash=batch.cursor.record_hash))
                 return dict(status='BASELINED_WAIT_NEXT_CONFIRMED_SIGNAL',source_at=source_at,**FLAGS)
-        need(previous['path']==source and previous['sequence']<=len(records),'SOURCE_CHANGED_OR_TRUNCATED')
-        need(not previous['sequence'] or records[previous['sequence']-1]['record_hash']==previous['hash'],'SOURCE_PREFIX_REPLACED')
-        for row in records[previous['sequence']:]:
+        need(previous['path']==source and offset<=previous['sequence']<=batch.cursor.sequence,
+             'SOURCE_CHANGED_OR_TRUNCATED')
+        if previous['sequence']==offset:
+            expected=acknowledged.record_hash if acknowledged else None
+        else:
+            expected=records[previous['sequence']-offset-1]['record_hash']
+        need(previous['hash']==expected,'SOURCE_PREFIX_REPLACED')
+        for row in records[previous['sequence']-offset:]:
             cursor=dict(path=source,sequence=row['sequence'],hash=row['record_hash'])
             p=row.get('payload') or {};at=p.get('decision_timestamp') or p.get('cutoff_timestamp')
             relevant=p.get('policy_id')==POLICY and at and day(aware(at))==day(self.s.now())
@@ -298,4 +336,5 @@ class Source:
 
     def poll(self):
         return dict(status='PREPARATION_ONLY_NO_BROKER_RECONCILIATION',**FLAGS)
+
 

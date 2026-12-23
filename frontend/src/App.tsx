@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Config, Detail, Point, Result, State } from './types'
 import { fetchLatestPanelTrends, type PCRTrendResult } from './pcrTrends'
 import { fetchStrikePositioning, type PositioningClassification, type PositioningHorizon, type StrikePositioningResult } from './strikePositioning'
+const NiftyThreeStrikeOi = lazy(() => import('./NiftyThreeStrikeOi'))
 const HistoricalResearch = lazy(() => import('./historicalResearch'))
 const LiveShadowMonitor = lazy(() => import('./liveShadow'))
 const HilegaMilegaShadow = lazy(() => import('./hilegaMilegaShadow'))
@@ -71,7 +72,7 @@ export default function App() {
   const [state, setState] = useState<State|null>(null)
   const [draft, setDraft] = useState<Config|null>(null)
   const [tab, setTab] = useState(() => {
-    try { return window.localStorage.getItem('market-lab-workspace') || 'PCR workspace' }
+    try { return window.location.pathname === '/nifty-three-strike-oi' ? 'Nifty 3-Strike OI' : window.localStorage.getItem('market-lab-workspace') || 'PCR workspace' }
     catch { return 'PCR workspace' }
   })
   const tabRef = useRef(tab)
@@ -79,6 +80,8 @@ export default function App() {
   const chooseTab = (value:string) => {
     tabRef.current = value
     setTab(value)
+    if (value === 'Nifty 3-Strike OI') window.history.replaceState(null, '', '/nifty-three-strike-oi')
+    else if (window.location.pathname === '/nifty-three-strike-oi') window.history.replaceState(null, '', '/')
     try { window.localStorage.setItem('market-lab-workspace', value) } catch { /* optional preference */ }
   }
   const [error, setError] = useState('')
@@ -222,26 +225,26 @@ export default function App() {
     const a = document.createElement('a'); a.href=url; a.download=`observation-${detail!.id}.json`; a.click()
     URL.revokeObjectURL(url)
   }
-  if (!state || !draft) return <div className={'shell'+(sidebarCollapsed?' sidebar-collapsed':'')}><aside className="workspace-sidebar"><button className="sidebar-toggle" type="button" onClick={toggleSidebar} aria-label={sidebarCollapsed?'Expand Workspace sidebar':'Collapse Workspace sidebar'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed?'Expand Workspace sidebar':'Collapse Workspace sidebar'}>{sidebarCollapsed?'☰':'‹'}</button><div className="sidebar-content"><div className="brand"><span className="brand-icon">M</span><div>MARKET LAB<small>STRATEGY RESEARCH</small></div></div><div className="nav-label">WORKSPACE</div><nav>{['PCR workspace','Live shadow','Hilega shadow','Upstox Production','Midpoint Strategy','Historical replay','Historical research','Data health','Configuration'].map(label => <button key={label} className={tab===label?'active':''} onClick={()=>chooseTab(label)}>{label}</button>)}</nav></div></aside><main><OperationalReadiness expanded={tab==='Data health'}/><header><div className="breadcrumb">Research / <b>{tab}</b></div></header><div className="page-heading"><h1>{tab}</h1></div>{error&&<div role="alert" className="banner error">{error}</div>}<Suspense fallback={<section className="panel"><div className="empty">Loading workspace…</div></section>}>{tab==='Live shadow'?<LiveShadowMonitor/>:tab==='Upstox Production'?<HilegaProductionWorkspace onOpenStrategy={()=>chooseTab('Hilega shadow')}/>:tab==='Hilega shadow'?<HilegaMilegaShadow/>:tab==='Midpoint Strategy'?<MidpointStrategyShadow/>:tab==='Historical replay'?<HistoricalReplay/>:<section className="panel"><div className="empty">Loading PCR configuration…</div></section>}</Suspense></main></div>
+  if (!state || !draft) return <div className={'shell'+(sidebarCollapsed?' sidebar-collapsed':'')}><aside className="workspace-sidebar"><button className="sidebar-toggle" type="button" onClick={toggleSidebar} aria-label={sidebarCollapsed?'Expand Workspace sidebar':'Collapse Workspace sidebar'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed?'Expand Workspace sidebar':'Collapse Workspace sidebar'}>{sidebarCollapsed?'☰':'‹'}</button><div className="sidebar-content"><div className="brand"><span className="brand-icon">M</span><div>MARKET LAB<small>STRATEGY RESEARCH</small></div></div><div className="nav-label">WORKSPACE</div><nav>{['PCR workspace','Nifty 3-Strike OI','Live shadow','Hilega shadow','Upstox Production','Midpoint Strategy','Historical replay','Historical research','Data health','Configuration'].map(label => <button key={label} className={tab===label?'active':''} onClick={()=>chooseTab(label)}>{label}</button>)}</nav></div></aside><main><OperationalReadiness expanded={tab==='Data health'}/><header><div className="breadcrumb">Research / <b>{tab}</b></div></header><div className="page-heading"><h1>{tab}</h1></div>{error&&<div role="alert" className="banner error">{error}</div>}<Suspense fallback={<section className="panel"><div className="empty">Loading workspace…</div></section>}>{tab==='Nifty 3-Strike OI'?<NiftyThreeStrikeOi/>:tab==='Live shadow'?<LiveShadowMonitor/>:tab==='Upstox Production'?<HilegaProductionWorkspace onOpenStrategy={()=>chooseTab('Hilega shadow')}/>:tab==='Hilega shadow'?<HilegaMilegaShadow/>:tab==='Midpoint Strategy'?<MidpointStrategyShadow/>:tab==='Historical replay'?<HistoricalReplay/>:<section className="panel"><div className="empty">Loading PCR configuration…</div></section>}</Suspense></main></div>
   const isDemo = state.config.provider === 'demo'
   return <div className={'shell'+(sidebarCollapsed?' sidebar-collapsed':'')}>
     <aside className="workspace-sidebar"><button className="sidebar-toggle" type="button" onClick={toggleSidebar} aria-label={sidebarCollapsed?'Expand Workspace sidebar':'Collapse Workspace sidebar'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed?'Expand Workspace sidebar':'Collapse Workspace sidebar'}>{sidebarCollapsed?'☰':'‹'}</button><div className="sidebar-content"><div className="brand"><span className="brand-icon">M</span><div>MARKET LAB<small>STRATEGY RESEARCH</small></div></div>
-      <div className="nav-label">WORKSPACE</div><nav>{['PCR workspace','Live shadow','Hilega shadow','Upstox Production','Midpoint Strategy','Historical replay','Historical research','Data health','Configuration'].map(label =>
-        <button key={label} className={tab===label ? 'active':''} onClick={()=>chooseTab(label)}><span>{label==='PCR workspace'?'◈':label==='Live shadow'?'◎':label==='Hilega shadow'?'◉':label==='Midpoint Strategy'?'◆':label==='Historical replay'?'↺':label==='Historical research'?'◫':label==='Data health'?'◉':'⚙'}</span>{label}</button>)}</nav>
+      <div className="nav-label">WORKSPACE</div><nav>{['PCR workspace','Nifty 3-Strike OI','Live shadow','Hilega shadow','Upstox Production','Midpoint Strategy','Historical replay','Historical research','Data health','Configuration'].map(label =>
+        <button key={label} className={tab===label ? 'active':''} onClick={()=>chooseTab(label)}><span>{label==='PCR workspace'?'◈':label==='Nifty 3-Strike OI'?'▦':label==='Live shadow'?'◎':label==='Hilega shadow'?'◉':label==='Midpoint Strategy'?'◆':label==='Historical replay'?'↺':label==='Historical research'?'◫':label==='Data health'?'◉':'⚙'}</span>{label}</button>)}</nav>
       <div className="sidebar-bottom"><span className="dot"/><b>Research foundation</b><p>Record. Inspect. Reproduce.</p><small>Order execution is not enabled.</small></div></div>
     </aside>
     <main><OperationalReadiness expanded={tab==='Data health'}/>
-      <header><div className="breadcrumb">Research / <b>{tab}</b></div><span className={'pill ' + (isDemo?'amber':'teal')}>{isDemo?'SYNTHETIC DEMO':'UPSTOX DATA'}</span></header>
-      <div className="page-heading"><div><div className="eyebrow">OPTIONS INTELLIGENCE</div><h1>{tab}</h1><p>{tab==='PCR workspace'?'One option chain. Two ATM perspectives. Every calculation traceable.':tab==='Live shadow'?'Observation-only strategy lifecycle, data health, entries, exits and P&L.':tab==='Upstox Production'?'Production preparation, execution controls and lifecycle audit. Real orders disabled.':tab==='Hilega shadow'?'Hilega-Milega canonical live shadow with ATM±2 lifecycle and detailed audit drill-down.':tab==='Midpoint Strategy'?'Midpoint Strategy shadow workspace with Family B lifecycle and fully auditable decisions.':tab==='Historical replay'?'Replay the current Live Shadow strategy candle-by-candle with full causal audit.':tab==='Historical research'?'Reconstruct Fixed, Moving, and Full PCR from expired option candles.':tab==='Data health'?'Connection health and data quality, with their limits visible.':'Versioned parameters for repeatable research.'}</p></div>
-        {tab!=='Historical research' && tab!=='Live shadow' && tab!=='Hilega shadow' && tab!=='Upstox Production' && tab!=='Midpoint Strategy' && tab!=='Historical replay' && <button disabled={busy} className={state.enabled?'secondary':'primary'} onClick={()=>void action(async()=>{
+      <header><div className="breadcrumb">Research / <b>{tab}</b></div>{tab!=='Nifty 3-Strike OI' && <span className={'pill ' + (isDemo?'amber':'teal')}>{isDemo?'SYNTHETIC DEMO':'UPSTOX DATA'}</span>}</header>
+      <div className="page-heading"><div><div className="eyebrow">OPTIONS INTELLIGENCE</div><h1>{tab}</h1><p>{tab==='Nifty 3-Strike OI'?'Three-strike intraday OI analysis.':tab==='PCR workspace'?'One option chain. Two ATM perspectives. Every calculation traceable.':tab==='Live shadow'?'Observation-only strategy lifecycle, data health, entries, exits and P&L.':tab==='Upstox Production'?'Production preparation, execution controls and lifecycle audit. Real orders disabled.':tab==='Hilega shadow'?'Hilega-Milega canonical live shadow with ATM±2 lifecycle and detailed audit drill-down.':tab==='Midpoint Strategy'?'Midpoint Strategy shadow workspace with Family B lifecycle and fully auditable decisions.':tab==='Historical replay'?'Replay the current Live Shadow strategy candle-by-candle with full causal audit.':tab==='Historical research'?'Reconstruct Fixed, Moving, and Full PCR from expired option candles.':tab==='Data health'?'Connection health and data quality, with their limits visible.':'Versioned parameters for repeatable research.'}</p></div>
+        {tab!=='Nifty 3-Strike OI' && tab!=='Historical research' && tab!=='Live shadow' && tab!=='Hilega shadow' && tab!=='Upstox Production' && tab!=='Midpoint Strategy' && tab!=='Historical replay' && <button disabled={busy} className={state.enabled?'secondary':'primary'} onClick={()=>void action(async()=>{
           await api('/collection',{enabled:!state.enabled})
           setNotice(state.enabled?'Pause requested. An in-flight observation may still finish.':'Collection requested. The separate worker must be running.')
         })}>{state.enabled?'Pause collection':'Start collection'}</button>}</div>
       {error && <div role="alert" className="banner error">{error} Displayed observations may be outdated.</div>}
       {notice && <div role="status" className="banner">{notice}</div>}
-      {isDemo && <div className="demo-strip"><span>DEMO ENVIRONMENT</span>Generated prices and OI · simulated session clock · no market connection</div>}
-      {!isDemo && <div className="demo-strip"><span>OI FRESHNESS UNKNOWN</span>Recent retrieval does not establish when exchange OI last changed.</div>}
-      <div className="recording-status">{state.enabled ? (state.worker.alive ? (state.collection_overdue ? 'Collection overdue' : words(state.worker.state)) : 'Collector offline') : 'Collection paused / historical observations'} / Last recorded {state.receipt_age_seconds === null ? 'never' : number(state.receipt_age_seconds) + 's ago'}{latest ? ' / Observation ' + dateTime(latest.evaluation.observed_at) + ' IST' : ''}</div>
+      {tab!=='Nifty 3-Strike OI' && isDemo && <div className="demo-strip"><span>DEMO ENVIRONMENT</span>Generated prices and OI · simulated session clock · no market connection</div>}
+      {tab!=='Nifty 3-Strike OI' && !isDemo && <div className="demo-strip"><span>OI FRESHNESS UNKNOWN</span>Recent retrieval does not establish when exchange OI last changed.</div>}
+      {tab!=='Nifty 3-Strike OI' && <div className="recording-status">{state.enabled ? (state.worker.alive ? (state.collection_overdue ? 'Collection overdue' : words(state.worker.state)) : 'Collector offline') : 'Collection paused / historical observations'} / Last recorded {state.receipt_age_seconds === null ? 'never' : number(state.receipt_age_seconds) + 's ago'}{latest ? ' / Observation ' + dateTime(latest.evaluation.observed_at) + ' IST' : ''}</div>}
       {tab === 'PCR workspace' && <>
         <div className="instrument-bar"><div><b>{state.config.underlying.split('|').at(-1)}</b><span>EXPIRY {state.config.expiry}</span></div>
           <div>ATM ±{state.config.wings} strikes <i/> Anchor {state.config.anchor_time} IST <i/> Configuration v{state.config_id}</div></div>
@@ -294,6 +297,7 @@ export default function App() {
         </section>
       </>}
       <Suspense fallback={<section className="panel"><div className="empty">Loading workspace…</div></section>}>
+        {tab==='Nifty 3-Strike OI' && <NiftyThreeStrikeOi/>}
         {tab==='Live shadow' && <LiveShadowMonitor/>}
         {tab==='Upstox Production' && <HilegaProductionWorkspace onOpenStrategy={()=>chooseTab('Hilega shadow')}/>}
         {tab==='Hilega shadow' && <><section className="panel"><h2>Upstox Production</h2><p>Production submission disabled. Preparation workspace is separate from observations and Sandbox execution.</p><button onClick={()=>chooseTab('Upstox Production')}>Open Upstox Production</button></section><HilegaMilegaShadow/></>}

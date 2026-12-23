@@ -6,7 +6,8 @@ recomputes entries or chooses exits for the strategy.
 """
 from contextlib import contextmanager
 from collections import deque
-from threading import Lock
+from threading import Condition
+import logging
 from datetime import timedelta
 from decimal import Decimal
 import hashlib
@@ -24,7 +25,60 @@ MAX_EVENTS=150000
 MAX_COMBINED_EVENTS=300000
 MAX_BYTES=256*1024*1024
 MAX_TIMELINE=500
-READ_SLOT=Lock()
+# One read-only, hash-verifying scan at a time. An immediate try-lock let
+# repeated browser retries lose to the monitor or another reader. Admit a
+# bounded FIFO queue instead; no parallel scans or unbounded request backlog.
+class AuditReadSlot:
+    def __init__(self, wait_seconds=12.0, max_waiters=2):
+        self._condition=Condition()
+        self._held=False
+        self._queue=deque()
+        self._wait_seconds=wait_seconds
+        self._max_waiters=max_waiters
+
+    def acquire(self, blocking=True):
+        with self._condition:
+            if not self._held and not self._queue:
+                self._held=True
+                return True
+            if not blocking or len(self._queue)>=self._max_waiters:
+                logging.getLogger(__name__).warning("E08_AUDIT_READER_QUEUE_FULL")
+                return False
+            ticket=object()
+            self._queue.append(ticket)
+            started=time.monotonic()
+            deadline=started+self._wait_seconds
+            try:
+                while True:
+                    left=deadline-time.monotonic()
+                    if left<=0:
+                        logging.getLogger(__name__).warning("E08_AUDIT_READER_WAIT_TIMEOUT")
+                        return False
+                    if not self._held and self._queue[0] is ticket:
+                        self._queue.popleft()
+                        self._held=True
+                        logging.getLogger(__name__).info("E08_AUDIT_READER_ADMITTED wait_seconds=%.3f",time.monotonic()-started)
+                        return True
+                    self._condition.wait(left)
+            finally:
+                # Remove expired or interrupted requests so they cannot block
+                # the following request. A successful admission already popped.
+                if ticket in self._queue:
+                    self._queue.remove(ticket)
+                    self._condition.notify_all()
+
+    def release(self):
+        with self._condition:
+            if not self._held:
+                raise RuntimeError("AUDIT_READER_NOT_HELD")
+            self._held=False
+            self._condition.notify_all()
+
+    def queued(self):
+        with self._condition:
+            return len(self._queue)
+
+READ_SLOT=AuditReadSlot()
 COMBINED_MODEL="HILEGA_E08_INDEPENDENT_COMBINED_REVIEW_V1"
 COMBINED_APP_ID=0x45303843
 SAFE=dict(observation_only=True,execution_enabled=False,broker_orders_sent=False)
@@ -39,7 +93,7 @@ def digest(value):
 def readonly(path):
     p=Path(path)
     need(p.is_absolute() and not any(x.is_symlink() for x in (p,*p.parents)) and p.is_file(),"AUDIT_DATABASE_UNAVAILABLE")
-    need(READ_SLOT.acquire(blocking=False),"AUDIT_READER_BUSY")
+    need(READ_SLOT.acquire(),"AUDIT_READER_BUSY")
     c=None
     try:
         c=sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=1)
@@ -49,8 +103,11 @@ def readonly(path):
         c.set_progress_handler(lambda:int(time.monotonic()>deadline),10000)
         yield c
     finally:
-        if c is not None:c.close()
-        READ_SLOT.release()
+        # The slot must be released even if SQLite cleanup itself fails.
+        try:
+            if c is not None:c.close()
+        finally:
+            READ_SLOT.release()
 
 def normalized(state, side, config, phase, block=None):
     state=state or {}

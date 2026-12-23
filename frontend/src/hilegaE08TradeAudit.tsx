@@ -1,3 +1,4 @@
+import {requestVerifiedAudit} from './hilegaVerifiedAuditRequest'
 import {useEffect,useState} from 'react'
 
 type Row=Record<string,unknown>
@@ -25,11 +26,9 @@ export default function E08TradeAudit({tradeId,positionId,entryAt,side}:{tradeId
     if(!query){setLoading(false);return}
     let active=true;const controller=new AbortController()
     setLoading(true)
-    fetch(ROOT+query,{signal:controller.signal,cache:'no-store'}).then(async r=>{
-      if(!r.ok)throw Error('Verified E08 audit unavailable (HTTP '+r.status+')')
-      return await r.json()
-    }).then(value=>{if(active)setResult({query,data:value})}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setLoading(false)})
-    return()=>{active=false;controller.abort()}
+    const timeout=setTimeout(()=>controller.abort(),30000)
+    requestVerifiedAudit(ROOT+query,controller.signal).then(value=>{if(value.status==='TRADE_AUDIT_AVAILABLE'&&(value.chain_verified!==true||value.observation_only!==true||value.execution_enabled!==false||value.broker_orders_sent!==false||(tradeId&&value.trade_id!==tradeId)))throw Error('Verified trade identity or chain mismatch');if(active)setResult({query,data:value})}).catch(e=>{if(active)setError(String(e))}).finally(()=>{clearTimeout(timeout);if(active)setLoading(false)})
+    return()=>{active=false;clearTimeout(timeout);controller.abort()}
   },[query,refresh])
   const state=(data?.state??{}) as Row
   const cfg=(data?.configuration??{}) as Row

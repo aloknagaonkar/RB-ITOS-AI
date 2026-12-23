@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Query
 from .hilega_pcr_context_v1 import router as hilega_pcr_context_router
+from .nifty_three_strike_oi_api_v1 import router as nifty_three_strike_oi_router
 from .historical_replay_data_api_v1 import router as historical_replay_data_router
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -70,6 +71,7 @@ def create_app(engine=None, historical_gateway_factory=None):
     app.include_router(production_workspace_router)
     app.include_router(operational_readiness_router)
     app.include_router(hilega_pcr_context_router)
+    app.include_router(nifty_three_strike_oi_router)
     app.include_router(live_shadow_router)
     app.include_router(hilega_milega_live_shadow_router)
     app.include_router(midpoint_strategy_live_shadow_router)

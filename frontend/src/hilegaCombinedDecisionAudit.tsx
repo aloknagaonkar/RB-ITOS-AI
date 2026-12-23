@@ -1,6 +1,8 @@
 import {Fragment,useEffect,useMemo,useState} from 'react'
 import type {HilegaAudit} from './hilegaDecisionTable'
 import E08TradeAudit from './hilegaE08TradeAudit'
+import HilegaE08ValidationMonitor from './hilegaE08ValidationMonitor'
+import HilegaCombinedCandleAudit,{completedCandleFor} from './hilegaCombinedCandleAudit'
 import {combinedDecisionRows, type CombinedRow, type Json} from './hilegaCombinedDecisionRows'
 import './hilegaDecisionTable.css'
 
@@ -44,7 +46,6 @@ const label=(r:CombinedRow)=>r.kind==='ENTRY'?side(r)+' ENTRY':r.kind==='ACTIVE'
 export default function HilegaCombinedDecisionAudit({poll,reports,primaryOnly=false,historical=false}:{poll:CombinedStatusPoll;reports:HilegaAudit[];primaryOnly?:boolean;historical?:boolean}){
   const [filter,setFilter]=useState<'ALL'|'ENTRY'|'EXIT'|'ACTIVE'|'FLAT'>('ALL')
   const [expanded,setExpanded]=useState<string|null>(null)
-  const [expandedCandle,setExpandedCandle]=useState<string|null>(null)
   const {data,err}=poll
   const projected=useMemo(()=>combinedDecisionRows(data,reports,primaryOnly),[data,reports,primaryOnly])
   const model=!projected.error?data?.selected:null
@@ -55,6 +56,7 @@ export default function HilegaCombinedDecisionAudit({poll,reports,primaryOnly=fa
   const candleAudits=historical&&Array.isArray(model?.decision_candle_audits)?model.decision_candle_audits:[]
   const auditFor=(at:string)=>candleAudits.find((a:Json)=>Date.parse(a.decision_time)===Date.parse(at))
   return <div className="hd-shell">
+    {!historical&&primaryOnly&&<HilegaE08ValidationMonitor session={new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}/>}
     <div className="hd-toolbar"><strong>{historical?"Historical candle & intrabar decision audit":"Candle & intrabar decision audit"}</strong><span>{projected.rows.length} rows · {count} E08 exits</span>
       <label>Filter <select aria-label="Combined decision filter" value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}>
         <option value="ALL">All events and candles</option><option value="ENTRY">Entries</option><option value="EXIT">Exits</option><option value="ACTIVE">Active candles</option><option value="FLAT">Flat candles</option>
@@ -77,18 +79,22 @@ export default function HilegaCombinedDecisionAudit({poll,reports,primaryOnly=fa
       <div className="hd-scroll"><table className="hd-table hd-main"><thead><tr><th>Date / Time (IST)</th><th>Strategy rule / decision</th><th>NIFTY Δ from entry</th><th>Route</th><th>Recorded event / context</th><th>Audit</th></tr></thead>
       <tbody>{rows.map(r=>{
         const style=r.kind==='UNPRICED_EXIT'?'exit':r.kind.toLowerCase()
+        const candleSummary=completedCandleFor(model,r.at)
         const candleAudit=auditFor(r.at)
+        const canReadCandle=!!candleSummary&&(!historical||!!candleAudit)
+        const tradeAudit=r.tradeId?<><p className="hd-muted">E08 trade {r.tradeId} · latest verified trade state, not an as-of-candle snapshot.</p><E08TradeAudit tradeId={r.tradeId}/></>:null
         return <Fragment key={r.key}><tr className={'hd-row hd-'+style}><td>{when(r.at)}</td><td><strong>{label(r)}</strong></td>
           <td><span className={r.points===null?'':r.points>=0?'hd-positive':'hd-negative'}>{points(r.points)}</span>
           {r.candle?<small style={{display:'block'}}>O {price(r.candle.open)} → C {price(r.candle.close)}</small>:
             r.kind==='EXIT'?<small style={{display:'block'}}>Entry {price(r.entryPrice)} → Exit {price(r.exitPrice)}</small>:
             r.entryPrice!==null?<small style={{display:'block'}}>Entry {price(r.entryPrice)}</small>:null}</td>
           <td>{show(r.route)}</td><td><span className={'hd-badge hd-'+style}>{r.kind==='EXIT'&&r.reason.includes('E08_SPOT_TRAILING')?'E08_SPOT_TRAILING':r.kind==='ACTIVE'||r.kind==='FLAT'?'CANDLE CONTEXT':r.reason.replaceAll('_',' ')}</span>{r.fillBasis&&<small style={{display:'block'}}>{r.fillBasis.replaceAll('_',' ')}</small>}</td>
-          <td>{r.tradeId&&<button aria-expanded={expanded===r.key} onClick={()=>setExpanded(expanded===r.key?null:r.key)}>{expanded===r.key?'Hide trade audit':historical?'View trade audit ▾':'View audit ▾'}</button>}
-          {candleAudit&&<button aria-expanded={expandedCandle===r.key} onClick={()=>setExpandedCandle(expandedCandle===r.key?null:r.key)}>{expandedCandle===r.key?'Hide candle detail':'View candle detail ▾'}</button>}
-          {!r.tradeId&&!candleAudit?'—':null}</td></tr>
-          {expandedCandle===r.key&&candleAudit&&<tr className="hd-expanded"><td colSpan={6}><div className="hd-audit"><strong>Exact completed-candle decision · {when(candleAudit.decision_time)} IST</strong><p>Indicator values, route checks, owner transition and events from the replayed combined engine. No forming-candle data is introduced.</p><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(candleAudit,null,2)}</pre></div></td></tr>}
-          {expanded===r.key&&r.tradeId&&<tr className="hd-expanded"><td colSpan={6}><div className="hd-audit"><p>Combined trade {r.tradeId} · full trade audit as of the latest verified record (not an as-of-candle snapshot).</p><E08TradeAudit tradeId={r.tradeId}/></div></td></tr>}
+          <td>{(canReadCandle||r.tradeId)?<button aria-expanded={expanded===r.key} onClick={()=>setExpanded(expanded===r.key?null:r.key)}>{expanded===r.key?'Hide audit':'View audit ▾'}</button>:'—'}</td></tr>
+          {expanded===r.key&&(canReadCandle||r.tradeId)&&<tr className="hd-expanded"><td colSpan={6}><div className="hd-audit">
+            {canReadCandle&&candleSummary?<HilegaCombinedCandleAudit key={data?.session+':'+r.key} session={data?.session} checkpoint={r.at} summary={candleSummary} historicalAudit={candleAudit}>
+              {tradeAudit??<p className="hd-muted">E08: no active trade to trail for this row.</p>}
+            </HilegaCombinedCandleAudit>:<><p className="hd-muted">Recorded intrabar or trade event; no completed-candle decision is attributed to this timestamp.</p>{tradeAudit}</>}
+          </div></td></tr>}
         </Fragment>
       })}{!rows.length&&<tr><td colSpan={6}>No recorded events or eligible candle context for this selection.</td></tr>}</tbody></table></div>
     </>}

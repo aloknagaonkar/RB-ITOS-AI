@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-CLI_SHA = 'b9c557b79543738ef05e68b92b4f180902708196c48db906286e72a55050a964'
+CLI_SHA = 'e3fc9c4cc2712b04afe1dd894b2ea278c15e9c4a62a132ba0567e024eb8e410b'
 
 
 def check_package(repo, package):
