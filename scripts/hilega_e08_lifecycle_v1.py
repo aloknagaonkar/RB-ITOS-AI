@@ -125,6 +125,9 @@ class System:
         return subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit],
                               timeout=10).returncode == 0
 
+    def capture_socket(self):
+        return Path(f"/run/user/{os.getuid()}/hilega-e08c/tap.sock")
+
     def current_units(self):
         rows = self.systemctl("list-units", "--type=service", "--state=active,activating",
                               "--no-legend", "--plain", CAP_PREFIX + "*", VAL_PREFIX + "*")
@@ -377,7 +380,7 @@ class Lifecycle:
                  "UNMANAGED_OR_DUPLICATE_WORKERS")
             need(attempt["source_pointer"] == pointer, "ATTEMPT_SOURCE_POINTER_CHANGED")
         else:
-            sock = Path(f"/run/user/{os.getuid()}/hilega-e08c/tap.sock")
+            sock = self.system.capture_socket()
             need(not sock.exists() and not sock.is_symlink(), "EXISTING_CAPTURE_SOCKET_REQUIRES_REVIEW")
             # Verify warmup first; do not hammer token authorization while the
             # existing warmup service has not finished.
