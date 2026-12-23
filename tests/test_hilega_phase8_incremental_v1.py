@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import resource
 import sys
 import tempfile
 import time
@@ -30,6 +31,14 @@ if os.environ.get("HILEGA_PHASE8_BASELINE"):
 NOW = "2026-12-23T10:00:00+05:30"
 
 
+def measured(fn):
+    start=time.perf_counter();cpu=time.process_time()
+    result=fn()
+    return result,dict(wall_seconds=round(time.perf_counter()-start,6),
+                       cpu_seconds=round(time.process_time()-cpu,6),
+                       process_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,2))
+
+
 def append(path, seq, previous, stage="OTHER", **payload):
     row = dict(sequence=seq, previous_hash=previous, stage=stage,
                status="PROCESSED", payload=payload)
@@ -42,10 +51,10 @@ def append(path, seq, previous, stage="OTHER", **payload):
 
 
 class PreviewTests(unittest.TestCase):
-    def get_function(self):
+    def get_function(self, path=None):
         # Exercise the exact deployed function without constructing FastAPI
         # routes, production stores or import-time workspace dependencies.
-        p = Path(bridge.__file__).with_name("hilega_production_workspace_v1.py")
+        p = Path(path) if path else Path(bridge.__file__).with_name("hilega_production_workspace_v1.py")
         tree = ast.parse(p.read_text())
         node = next(n for n in tree.body if isinstance(n,ast.FunctionDef)
                     and n.name=="_manual_preview_chain_verified")
@@ -91,6 +100,24 @@ class PreviewTests(unittest.TestCase):
                 self.assertTrue(fn(p))
             self.assertTrue(fn(q))
             self.assertIsNot(env["_preview_reader"],reader)
+
+    @unittest.skipUnless(os.environ.get("HILEGA_PHASE8_FIXTURE") and
+                         os.environ.get("HILEGA_PHASE8_BASELINE_WORKSPACE"),
+                         "optional real-journal preview benchmark")
+    def test_real_preview_parity(self):
+        fixture=Path(os.environ["HILEGA_PHASE8_FIXTURE"])
+        old_env=self.get_function(os.environ["HILEGA_PHASE8_BASELINE_WORKSPACE"])
+        new_env=self.get_function()
+        times={}
+        for env,label in ((old_env,"baseline"),(new_env,"incremental")):
+            fn=env["_manual_preview_chain_verified"]
+            for interval in ("cold","warm"):
+                env["_preview_verification"]=None
+                result,metrics=measured(lambda:fn(fixture))
+                self.assertTrue(result)
+                times[label+"_"+interval]=metrics
+        self.assertGreater(new_env["_preview_reader"].cursor.sequence,0)
+        print("REAL_PHASE8_PREVIEW_PARITY",json.dumps(times,sort_keys=True))
 
 
 @unittest.skipUnless(old is not None,"requires pinned baseline bridge")
@@ -203,27 +230,27 @@ class BridgeTests(unittest.TestCase):
                     shutil.copyfile(source,self.reset/name)
         times={}
         for module,cfg,label in ((old,self.old_cfg,"baseline"),(bridge,self.new_cfg,"incremental")):
-            start=time.perf_counter()
-            result=module.HilegaSandboxEventBridgeV1(cfg).run_once()
-            times[label+"_cold"]=time.perf_counter()-start
+            result,metrics=measured(lambda:module.HilegaSandboxEventBridgeV1(cfg).run_once())
+            times[label+"_cold"]=metrics
             result.pop("output")
             times[label+"_result"]=result
         self.assertEqual(times["baseline_result"],times["incremental_result"])
         self.assertEqual(self.p.read_bytes(),self.q.read_bytes())
+        warm_results=[]
         for module,cfg,label in ((old,self.old_cfg,"baseline"),(bridge,self.new_cfg,"incremental")):
-            start=time.perf_counter()
-            result=module.HilegaSandboxEventBridgeV1(cfg).run_once()
-            times[label+"_warm"]=time.perf_counter()-start
+            result,metrics=measured(lambda:module.HilegaSandboxEventBridgeV1(cfg).run_once())
+            times[label+"_warm"]=metrics
             self.assertEqual(result["written"],0)
+            result.pop("output");warm_results.append(result)
+        self.assertEqual(*warm_results)
         self.assertEqual(self.p.read_bytes(),self.q.read_bytes())
         cursor=bridge._REPLAY_STATE.reader.cursor
         append(self.src,cursor.sequence+1,cursor.record_hash,
                strategy_id=self.strategy)
         append_results=[]
         for module,cfg,label in ((old,self.old_cfg,"baseline"),(bridge,self.new_cfg,"incremental")):
-            start=time.perf_counter()
-            result=module.HilegaSandboxEventBridgeV1(cfg).run_once()
-            times[label+"_append"]=time.perf_counter()-start
+            result,metrics=measured(lambda:module.HilegaSandboxEventBridgeV1(cfg).run_once())
+            times[label+"_append"]=metrics
             result.pop("output");append_results.append(result)
         self.assertEqual(*append_results)
         self.assertEqual(self.p.read_bytes(),self.q.read_bytes())
