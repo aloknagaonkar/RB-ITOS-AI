@@ -9,11 +9,11 @@ from .hilega_v2_alignment_replay_v1 import WmaGapGate, direction, ENTRY_TYPES, E
 from .hilega_milega_strategy_v1 import StrategyEvent
 
 POLICY_ID='RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'
-VERSION='rsi-two-route-1.4.0-3m-body60-zone-followup-old-directional'
+from ..hilega_rsi_two_route_v1 import VERSION
 RULES=dict(version=VERSION,policy_id=POLICY_ID,decision_interval_minutes=3,indicator_timeframe='3m',
-    session_end_IST='15:30',cutoff_IST='15:30',same_candle_exit_first=True,
+    session_end_IST='15:30',cutoff_IST='14:00',new_entry_start_IST='09:30',same_candle_exit_first=True,
     setup='Normal Route: directional candle colour and close beyond EMA30 High/Low; any 2 of RSI5/9/14/21/28 above55 CE / below45 PE; WMA21(RSI9) above50 CE / below50 PE. WMA_bypass: all5 RSI; WMA available but threshold bypassed.',
-    exit='Any: standalone RSI5/RSI9 opposite50; confirmed original signal range midpoint breach AND RSI5/RSI9 opposite50; original ALL_THREE momentum/WMA/EMA30 exit; fully qualified opposite entry; session close15:30.',
+    exit='Any: standalone RSI5/RSI9 opposite50; confirmed original signal range midpoint breach AND RSI5/RSI9 opposite50; original ALL_THREE momentum/WMA/EMA30 exit; fully qualified opposite setup exits (new reversal entry only inside 09:30–14:00 exclusive); session close15:30.',
     candle_strength_filter=True,followup_filter=False,first_last_15min_filter=False,
     configuration='COMBINED_ROUTE_OWNED_EXITS',
     ema_zone_filter='Outside both inclusive intervals: current routes; inside either: old Hilega 3.0.2 route; new entries only',
@@ -29,7 +29,7 @@ RULES.update(configuration='NORMAL_BODY60_ZONE_FOLLOWUP_OLD_DIRECTIONAL',
     entry_strength='Normal signal body>=60%, each wick<=body, CE upper/PE lower wick<=20% range. Old route has no added body/wick filter.',
     followup_filter=True,mandatory_zone_clearance_followup=True,
     normal_followup='After qualified touching/crossing clearance only: immediately next3m green CE closes>signal high with upper wick<=body, red PE closes<signal low with lower wick<=body. No body% minimum; opposite wick unrestricted; Normal gates/outside zones remain.',
-    old_route='Native in-zone setup and directional confirmation; close-vs-signal-close/midpoint waived. Native colour/RSI, setup evidence, CE gap/full-WMA, EMA10-touch retention and zone eligibility retained.',
+    old_route='Native in-zone setup and directional confirmation; close-vs-signal-close/midpoint waived. Native colour/RSI, setup evidence, symmetric directional EMA3-WMA gap >=2 and one-bar WMA slope >=1.5 at setup and confirmation, EMA10-touch retention and zone eligibility retained.',
     old_price_confirmation_required=False,bypass_enabled=False)
 
 def bar_dict(bar):

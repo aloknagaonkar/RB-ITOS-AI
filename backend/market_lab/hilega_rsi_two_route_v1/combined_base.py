@@ -21,7 +21,7 @@ def bar_object(b):
 
 class OldEntryStream:
     def __init__(self,day,warmup):
-        self.c=ExitFirstCanonical();self.tracker=old.PriceFrames();self.gate=old.make_gate(self.tracker.frames)
+        self.c=ExitFirstCanonical();self.tracker=old.PriceFrames();self.gate=old.make_gate(self.tracker.frames,symmetric=True)
         for b in warmup:
             obj=bar_object(b);self.c.on_bar(obj);self.tracker.seed(obj)
         target=datetime.fromisoformat(day).date()
@@ -57,8 +57,10 @@ class Engine(CoreEngine):
             evidence=deepcopy(e.details.get('combined_entry') or {});setup=evidence.get('signal_time')
             origin=self.zone_frames.get(setup)
             if setup and datetime.fromisoformat(setup)>datetime.fromisoformat(at):raise ValueError('FUTURE_SETUP')
-            eligible=bool(zones(frame) and origin and zones(origin)) and not entry_block_reason
-            note=dict(side=side,confirmed_at=at,setup_time=setup,entry_zones=zones(frame),setup_zones=zones(origin) if origin else [],eligible_in_zone=eligible,evidence=evidence)
+            setup_strength=old.symmetric_strength(side,self.old_stream.tracker.frames.get(datetime.fromisoformat(setup)) if setup else None)
+            confirmation_strength=old.symmetric_strength(side,result['frame'])
+            eligible=bool(zones(frame) and origin and zones(origin) and setup_strength['passed'] and confirmation_strength['passed']) and not entry_block_reason
+            note=dict(side=side,confirmed_at=at,setup_time=setup,entry_zones=zones(frame),setup_zones=zones(origin) if origin else [],eligible_in_zone=eligible,setup_strength=setup_strength,confirmation_strength=confirmation_strength,evidence=evidence)
             notes.append(note)
             if eligible:self.offers[side]=note
         self.old_context=dict(frame=deepcopy(result['frame']),fully_confirmed_old_bullish=any(old.direction(e)=='BULLISH' for e in result['entries']))

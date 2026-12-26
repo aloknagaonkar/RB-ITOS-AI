@@ -70,6 +70,14 @@ def load_engine(root,code):
         need(Path(sys.modules["primary_stage_loader"].__file__).resolve()==code/"primary_stage_loader.py","REPLAY_LOADER_ORIGIN_MISMATCH")
         load_primary_modules(code,STAGE_PINS)
     from market_lab import hilega_e08_independent_combined_v1 as M
+    # The pinned recorded-stage adapter is version 1.4.0. Loading a 1.5
+    # engine under that identity would invalidate every archived decision hash.
+    from market_lab.hilega_rsi_two_route_v1.previous_v14.engine import Engine as FrozenEngine
+    from market_lab.hilega_rsi_two_route_v1.previous_v14 import VERSION as frozen_version
+    from market_lab.hilega_three_minute_v1 import hilega_combined_policy_v1 as native
+    need(native.VERSION == frozen_version, "REPLAY_ENGINE_VERSION_MISMATCH")
+    M.Engine = FrozenEngine
+    native.Engine = FrozenEngine
     return M
 
 def replay(root,day,mode):
@@ -176,3 +184,4 @@ if __name__=="__main__":
         print(json.dumps(dict(error=str(e),http_status=e.http_status)));raise SystemExit(1)
     except Exception:
         print(json.dumps(dict(error="E08_REPLAY_EVIDENCE_UNAVAILABLE_OR_INVALID",http_status=409)));raise SystemExit(1)
+

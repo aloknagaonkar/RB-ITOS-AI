@@ -126,6 +126,32 @@ def numeric(value):
     return value is not None and not isinstance(value,bool) and math.isfinite(float(value))
 
 
+def symmetric_strength(side, frame):
+    """Completed-bar directional gap and one-bar WMA slope, same for both sides."""
+    if side not in ('CE', 'PE', 'BULLISH', 'BEARISH'):
+        raise ValueError('INVALID_DIRECTION')
+    sign = 1 if side in ('CE', 'BULLISH') else -1
+    f = frame or {}
+    e, w, previous = (f.get(k) for k in ('ema3_rsi', 'wma21_rsi', 'previous_wma21_rsi'))
+    valid = all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                and math.isfinite(v) for v in (e, w, previous))
+    gap = sign * (e - w) if valid else None
+    slope = sign * (w - previous) if valid else None
+    return dict(directional_gap=gap, directional_wma_slope=slope,
+                gap_min=2.0, slope_min=1.5,
+                gap_pass=valid and gap >= 2.0,
+                slope_pass=valid and slope >= 1.5,
+                passed=valid and gap >= 2.0 and slope >= 1.5)
+
+
+def apply_symmetric_strength(evidence, side, frame):
+    check = symmetric_strength(side, frame)
+    evidence['symmetric_old_strength'] = check
+    if not check['passed']:
+        evidence['passed'] = False
+        evidence['reasons'].append('OLD_DIRECTIONAL_GAP_OR_WMA_SLOPE_BELOW_MIN_OR_MISSING')
+
+
 def apply_gap(evidence,frame,minimum):
     e=frame.get('ema3_rsi') if frame else None;w=frame.get('wma21_rsi') if frame else None
     gap=float(e)-float(w) if numeric(e) and numeric(w) else None
@@ -147,7 +173,7 @@ def apply_magnitude(evidence,waiting,frames,at,minimum):
         evidence['passed']=False;evidence['reasons'].append('BULLISH_FULL_WMA_MAGNITUDE_BELOW_MIN_OR_MISSING')
 
 
-def entry_gate(Parent,frames,rule='FULL_CANDLE',followup=False,continue_waiting=False,until_opposite=False,reset_reference_only=False,touch_wait=False,signal_gap_min=0,full_wma_min=0):
+def entry_gate(Parent,frames,rule='FULL_CANDLE',followup=False,continue_waiting=False,until_opposite=False,reset_reference_only=False,touch_wait=False,signal_gap_min=0,full_wma_min=0,symmetric=False):
     class EmaEntry(Parent):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,**kwargs)
@@ -217,7 +243,8 @@ def entry_gate(Parent,frames,rule='FULL_CANDLE',followup=False,continue_waiting=
                     followup_price_pass=price_pass,fresh_strength_gap_pass=fresh_pass,
                     entry_confirmation_route='BOTH' if price_pass and fresh_pass else 'PRICE' if price_pass else 'FRESH_CHECKS' if fresh_pass else 'NONE')
                 if not price_pass and not fresh_pass:evidence['reasons'].append('FOLLOWUP_PRICE_AND_FRESH_CHECKS_FAILED')
-                if side=='BULLISH' and full_wma_min>0:apply_magnitude(evidence,waiting,frames,at,full_wma_min)
+                if symmetric:apply_symmetric_strength(evidence,side,frames.get(at))
+                elif side=='BULLISH' and full_wma_min>0:apply_magnitude(evidence,waiting,frames,at,full_wma_min)
                 self.followup_signal=None
             else:
                 evidence=frame_check(side,frames.get(boundary),at,rule=rule)
@@ -229,7 +256,8 @@ def entry_gate(Parent,frames,rule='FULL_CANDLE',followup=False,continue_waiting=
                     if not alignment:
                         evidence['passed']=False
                         evidence['reasons'].append('FRESH_SIGNAL_ALIGNMENT_FAILED_OR_MISSING')
-                if side=='BULLISH' and signal_gap_min>0:apply_gap(evidence,frames.get(boundary),signal_gap_min)
+                if symmetric:apply_symmetric_strength(evidence,side,frames.get(boundary))
+                elif side=='BULLISH' and signal_gap_min>0:apply_gap(evidence,frames.get(boundary),signal_gap_min)
                 if followup and evidence['passed']:
                     self.followup_signal=dict(direction=side,setup_available=check['signal_available_at'],time=at,due=at+timedelta(minutes=3),close=float(evidence['close']),high=float(evidence['high']),low=float(evidence['low']),midpoint=(float(evidence['high'])+float(evidence['low']))/2)
                     evidence.update(passed=False,reasons=['WAIT_NEXT_COMPLETED_3M_CLOSE'],signal_close=evidence['close'],signal_midpoint=self.followup_signal['midpoint'],followup_due=(at+timedelta(minutes=3)).isoformat())
@@ -379,15 +407,16 @@ def qualified_opposite_watch_gate(Parent,frames,direction,require_wma_permission
     return QualifiedWatch
 
 
-def make_gate(frames):
+def make_gate(frames, *, symmetric=False):
     Watch=qualified_opposite_watch_gate(DirectFive,frames,direction,require_wma_permission=False,signal_rule='CLOSE_RSI40_60_SLOPE_COLOUR',until_opposite=True)
     class GapWatch(Watch):
         def qualifies(self,side,at):
             if not super().qualifies(side,at):return False
+            if symmetric:return symmetric_strength(side,frames.get(at))['passed']
             if side!='BULLISH':return True
             evidence=dict(passed=True,reasons=[]);apply_gap(evidence,frames.get(at),2)
             return evidence['passed']
-    Gate=entry_gate(GapWatch,frames,rule='CLOSE_RSI40_60_SLOPE_COLOUR',followup=True,until_opposite=True,reset_reference_only=True,touch_wait=True,signal_gap_min=2,full_wma_min=2)
+    Gate=entry_gate(GapWatch,frames,rule='CLOSE_RSI40_60_SLOPE_COLOUR',followup=True,until_opposite=True,reset_reference_only=True,touch_wait=True,signal_gap_min=2,full_wma_min=2,symmetric=symmetric)
     return Gate(opposite_switch=True)
 
 class PriceFrames:

@@ -91,6 +91,7 @@ def combined_live_status():
     from zoneinfo import ZoneInfo
     import stat
     from .hilega_three_minute_v1.hilega_combined_policy_v1 import POLICY_ID, VERSION
+    from .hilega_rsi_two_route_v1.previous_v14 import VERSION as PRIOR_VERSION
     from .hilega_e08_native_exit_candidate_v1 import BOUNDARY_DEFER_V2
     primary_mode="HILEGA_LIVE_SHADOW_ROUTE_EXITS_PLUS_E08_20_20"
     root=repo()
@@ -117,11 +118,13 @@ def combined_live_status():
         if (s.get("session")!=str(day) or s.get("observation_only") is not True or s.get("validation_only") is not True
                 or s.get("broker_execution_enabled") is not False or s.get("native_owner_mutation") is not False):raise ValueError("STATUS_SAFETY_MISMATCH")
         if primary:
+            report_version=s.get("strategy_version")
+            version_ok=(report_version==VERSION or (report_version==PRIOR_VERSION and s.get("status")=="SESSION_REVIEW_COMPLETE"))
             if (s.get("strategy_mode")!=primary_mode or s.get("strategy_id")!=POLICY_ID
-                    or s.get("strategy_version")!=VERSION or s.get("primary_profile")!="20/20"
+                    or not version_ok or s.get("primary_profile")!="20/20"
                     or s.get("entry_policy_unchanged") is not True or s.get("legacy_exits_retained") is not True):
                 raise ValueError("PRIMARY_STRATEGY_CONTRACT_MISMATCH")
-            base.update(strategy_mode=primary_mode,strategy_id=POLICY_ID,strategy_version=VERSION,
+            base.update(strategy_mode=primary_mode,strategy_id=POLICY_ID,strategy_version=report_version,
                         entry_policy_unchanged=True,legacy_exits_retained=True)
         elif s.get("strategy_mode") is not None:
             raise ValueError("PRIMARY_POINTER_REQUIRED")
@@ -354,3 +357,4 @@ def combined_history_session(session_date:str,mode:str="CURRENT"):
         raise HTTPException(exc.http_status,str(exc)) from None
     except (OSError,ValueError,KeyError,TypeError,sqlite3.Error):
         raise HTTPException(409,"E08_REPLAY_EVIDENCE_UNAVAILABLE_OR_INVALID") from None
+

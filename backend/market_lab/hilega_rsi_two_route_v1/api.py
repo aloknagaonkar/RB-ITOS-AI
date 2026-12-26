@@ -21,7 +21,7 @@ def checked_day(value):
     except (ValueError,TypeError):raise HTTPException(400,'DATE_MUST_BE_YYYY_MM_DD') from None
 
 RULES=dict(strategy_id=STRATEGY_ID,strategy_version=VERSION,timeframe='COMPLETED_3_MINUTES',
-    warmup_sessions=20,execution_mode='SIMULATION_ONLY',entry_window='ALL_COMPLETED_REGULAR_SESSION_BARS_BEFORE_15:30',
+    warmup_sessions=20,execution_mode='SIMULATION_ONLY',entry_window='09:30 inclusive to 14:00 exclusive IST; existing positions managed until 15:30',
     routes={
         'Normal Route':{'CE':'green AND close > EMA30 High AND at least 2 of RSI5/9/14/21/28 > 55 AND WMA21(RSI9) > 50',
                         'PE':'red AND close < EMA30 Low AND at least 2 of RSI5/9/14/21/28 < 45 AND WMA21(RSI9) < 50'},
@@ -31,7 +31,7 @@ RULES=dict(strategy_id=STRATEGY_ID,strategy_version=VERSION,timeframe='COMPLETED
                        'PE':'close > original signal (High+Low)/2 AND RSI5 > 50 AND RSI9 > 50'},
            'all_three':{'CE':'RSI5 < 50 AND RSI9 < 50 AND WMA21(RSI9) < 50 AND close < EMA30 Low',
                         'PE':'RSI5 > 50 AND RSI9 > 50 AND WMA21(RSI9) > 50 AND close > EMA30 High'},
-           'opposite':'fully qualified opposite entry closes existing owner and opens opposite',
+           'opposite':'fully qualified opposite entry closes existing owner; opens opposite only during entry window',
            'session':'15:30 exact 15:29 close modeled mark'},
     priority=['SESSION_END','QUALIFIED_OPPOSITE_ENTRY','CONFIRMED_MIDPOINT','ALL_THREE','RSI5_RSI9_MOMENTUM'],
     candle_strength_filter=True,
@@ -55,7 +55,7 @@ RULES.update(strategy_version=VERSION,display_name='Normal BODY60 + zone follow-
     old_price_confirmation_required=False,bypass_enabled=False,
     old_route_followup='Directional colour/RSI required; signal-close/midpoint comparison waived; other native rules retained')
 RULES['routes'].pop('WMA_bypass',None)
-RULES['routes']['Old Hilega in-zone']['policy']='Native old directional confirmation derived from3.0.2; signal-close/midpoint comparison waived; original exits retained'
+RULES['routes']['Old Hilega in-zone']['policy']='Native old directional confirmation derived from3.0.2; both directions require directional EMA3-WMA gap >=2 and completed-bar WMA slope >=1.5 at setup and confirmation; original exits retained'
 RULES['ema_zone_filter']='Normal Route outside both zones; native old route inside either; new entries only'
 
 
@@ -123,16 +123,23 @@ def export_csv(session_date:str):
 def workspace():return (Path(__file__).with_name('workspace.html')).read_text()
 
 @router.get('/previous-combined-session')
-def previous_combined_session(session_date:str):
+def previous_combined_session(session_date:str,version:str="1.4.0"):
     try:
-        from .previous_v13.native_replay import build_session
+        if version == '1.4.0':
+            from .previous_v14.native_replay import build_session
+            kind='FROZEN_COMBINED_1_4'
+        elif version == '1.3.0':
+            from .previous_v13.native_replay import build_session
+            kind='FROZEN_COMBINED_1_3'
+        else:
+            raise ValueError('UNKNOWN_PREVIOUS_COMBINED_VERSION')
         from .data import load
         from .calendar import required_sessions,session_day
         from ..hilega_v2_replay_presentation_v1 import project_session
         day=checked_day(session_date)
         if not session_day(day):raise ValueError('NON_TRADING_SESSION')
-        result=project_session(build_session(str(day),load(repo(),day),[(str(d),load(repo(),d)) for d in required_sessions(day)],{'input_basis':'LOCAL CANDLE CACHE','warmup_sessions':20,'replay_kind':'FROZEN_COMBINED_1_3'}))
-        result.update(recorded_live=False,replay_kind='FROZEN_COMBINED_1_3')
+        result=project_session(build_session(str(day),load(repo(),day),[(str(d),load(repo(),d)) for d in required_sessions(day)],{'input_basis':'LOCAL CANDLE CACHE','warmup_sessions':20,'replay_kind':kind}))
+        result.update(recorded_live=False,replay_kind=kind)
         return result
     except ValueError as exc:raise HTTPException(409,str(exc)) from None
 

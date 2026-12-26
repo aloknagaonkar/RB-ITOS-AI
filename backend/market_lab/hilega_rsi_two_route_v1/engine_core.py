@@ -1,11 +1,20 @@
 """Incremental policy. No network, app state, credentials or execution transport."""
 from collections import deque
+from copy import deepcopy
+from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta, time
 from .reference import (Indicators, RSI, PERIODS, evaluate_entry, exit_checks, excursion,
                         ROUTE_NAME, ROUTE_ID)
 from . import STRATEGY_ID, VERSION
 from .policy import Indicators, evaluate_entry
 from .owned_exit import route_exit_decision
+
+ENTRY_WINDOW_REASON = 'OUTSIDE_NEW_ENTRY_WINDOW_0930_1400_IST'
+
+def entry_window_open(boundary):
+    if boundary.tzinfo is None or boundary.utcoffset() is None:
+        raise ValueError('DECISION_TIMEZONE_REQUIRED')
+    return time(9,30) <= boundary.astimezone(ZoneInfo('Asia/Kolkata')).time() < time(14,0)
 
 class Engine:
     def __init__(self, day, warmup_bars=()):
@@ -40,6 +49,10 @@ class Engine:
         evaluations={side:self.evaluate_entry(frame,side) for side in ('CE','PE')}
         candidates={side:ev['checks'] for side,ev in evaluations.items()}
         qualified={side:ev['selected_route'] is not None and not entry_block_reason for side,ev in evaluations.items()}
+        # Keep the qualified opposite and old-route evidence available to owned
+        # exits; the time gate controls opening a new position only.
+        window_open=entry_window_open(boundary)
+        entry_qualified={side:passed and window_open for side,passed in qualified.items()}
         before=active['side'] if active else None;events=[];midpoint_closed_side=None
         closing=boundary.time()>=time(15,30)
         # Signals use only the completed bar. Fills use the next minute OPEN,
@@ -65,7 +78,7 @@ class Engine:
             active.update(excursion(active,minutes));trades.append(active)
             events.append(dict(event='EXIT',side=active['side'],trade_id=active['trade_id'],fill=fill,reasons=reasons));active=None
         if not closing and active is None:
-            sides=[side for side in qualified if qualified[side] and side!=midpoint_closed_side]
+            sides=[side for side in entry_qualified if entry_qualified[side] and side!=midpoint_closed_side]
             if len(sides)>1:raise ValueError('CONTRADICTORY_SIGNALS')
             if sides:
                 side=sides[0];route=evaluations[side]['selected_route'];active=dict(route_name=route,route_id='NORMAL_ROUTE' if route=='Normal Route' else 'WMA_BYPASS',entry_rsi_pass_count=evaluations[side]['rsi_pass_count'],entry_candle_strength=evaluations[side]['candle_strength'],trade_id=day+'-'+str(len(trades)+1).zfill(3),side=side,
@@ -75,13 +88,23 @@ class Engine:
         outcome={}
         for side in ('CE','PE'):
             entered=any(e['event']=='ENTRY' and e['side']==side for e in events)
-            blockers=list(evaluations[side]['blockers'])
+            ev=deepcopy(evaluations[side])
+            blockers=list(ev['blockers'])
+            ev['entry_window_open']=window_open
+            if not window_open:
+                ev['selected_route_before_entry_window']=ev['selected_route']
+                ev['selected_route']=None
+                blockers.append(ENTRY_WINDOW_REASON)
+                for route in ev['eligible_routes']:
+                    ev['eligible_routes'][route]=False
+                    ev['route_checks'][route]['entry_window_open']=False
+                    ev['route_blockers'][route].append(ENTRY_WINDOW_REASON)
             if entry_block_reason:blockers.append(entry_block_reason)
             if not entered and closing:blockers.append('SESSION_CLOSED')
             elif not entered and active is not None:blockers.append('ACTIVE_'+active['side']+'_OWNER')
             elif not entered and side==midpoint_closed_side:blockers.append('MIDPOINT_EXIT_SAME_CANDLE_REENTRY_BLOCKED')
-            outcome[side]=dict(status='ENTRY' if entered else 'QUALIFIED_ALREADY_ACTIVE' if qualified[side] and active else 'WAIT',
-                **{k:v for k,v in evaluations[side].items() if k!='blockers'},blockers=blockers)
+            outcome[side]=dict(status='ENTRY' if entered else 'QUALIFIED_ALREADY_ACTIVE' if entry_qualified[side] and active else 'WAIT',
+                **{k:v for k,v in ev.items() if k!='blockers'},blockers=blockers)
         audits.append(dict(route_name=ROUTE_NAME,route_id=ROUTE_ID,decision_time=at,frame=frame,owner_before=before,owner_after=active['side'] if active else None,
             entry_evaluation=outcome,exit_evaluation=exits,events=events))
         self.active = active
@@ -129,3 +152,4 @@ class Engine:
             execution_mode='SIMULATION_ONLY',broker_orders_sent=False,
             fill_model='COMPLETED_3M_SIGNAL_NEXT_1M_OPEN; SESSION_EXIT_EXACT_1529_CLOSE',
             fees_and_slippage_included=False,option_premiums_tested=False)
+

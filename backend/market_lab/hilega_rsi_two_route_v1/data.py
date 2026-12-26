@@ -69,7 +69,7 @@ def replay(repo, day, source=None):
     rows=load(repo,day,source);warm,evidence=seed(repo,day,source)
     identity=dict(strategy_id=STRATEGY_ID,version=VERSION,code_sha256=code_hash(),
                   target_sha256=digest(rows),warmup=evidence)
-    key=digest(identity);out=Path(repo)/OWN_ROOT/'replay'/str(day)/(key+'.json')
+    key=digest(identity);out=Path(repo)/OWN_ROOT/'replay'/VERSION/str(day)/(key+'.json')
     if out.exists():
         try:
             result=json.loads(out.read_text())
@@ -104,3 +104,4 @@ def registry(repo, start, end):
             out.append(dict(session_date=str(day),status=status,missing_warmup=missing))
         day+=timedelta(days=1)
     return out
+
