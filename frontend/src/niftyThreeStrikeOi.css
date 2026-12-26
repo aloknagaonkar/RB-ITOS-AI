@@ -65,3 +65,8 @@
 .nifty-three-oi .oi-history table {font-size:11px}
 .nifty-three-oi .oi-history th,.nifty-three-oi .oi-history td {padding:6px 5px}
 .nifty-three-oi .oi-history td:last-child {white-space:normal;min-width:155px;text-align:left}
+.oi-quadrants{border:1px solid #52676f;border-radius:10px;padding:10px;margin:12px 0;display:grid;gap:8px;background:#14262f}
+.oi-q-stack,.oi-q-grid{display:grid;gap:6px}.oi-q-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.oi-q-leg{padding:7px;border:1px solid #53647755;border-radius:7px;display:grid;gap:4px;min-width:0}
+.oi-quadrants .oi-between{flex-wrap:wrap;gap:4px}.oi-quadrants .oi-pill{white-space:normal}
+@media(max-width:650px){.oi-q-grid{grid-template-columns:1fr}}
