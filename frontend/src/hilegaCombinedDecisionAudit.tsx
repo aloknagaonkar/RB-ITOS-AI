@@ -5,6 +5,7 @@ import HilegaE08ValidationMonitor from './hilegaE08ValidationMonitor'
 import HilegaCombinedCandleAudit,{completedCandleFor} from './hilegaCombinedCandleAudit'
 import {combinedDecisionRows, type CombinedRow, type Json} from './hilegaCombinedDecisionRows'
 import './hilegaDecisionTable.css'
+import {startE08Polling} from './hilegaE08Polling'
 
 const ROOT='/api/live-shadow/hilega-rsi-two-route/e08/combined-live/status'
 export type CombinedStatusPoll={data:Json|null;err:string}
@@ -14,20 +15,15 @@ export function useE08CombinedStatus(enabled:boolean):CombinedStatusPoll{
   useEffect(()=>{
     setData(null);setErr('')
     if(!enabled)return
-    let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,request:AbortController|undefined
-    const poll=async()=>{
-      request=new AbortController()
-      const timeout=setTimeout(()=>request?.abort(),8000)
+    return startE08Polling(async (signal,canPublish)=>{
       try{
-        const r=await fetch(ROOT,{signal:request.signal,cache:'no-store'})
+        const r=await fetch(ROOT,{signal,cache:'no-store'})
         if(!r.ok)throw Error('Combined status HTTP '+r.status)
         const x=await r.json()
-        if(!stopped){setData(x);setErr('')}
-      }catch(e){if(!stopped){setData(null);setErr(String(e))}}
-      finally{clearTimeout(timeout);if(!stopped)timer=setTimeout(poll,1000)}
-    }
-    void poll()
-    return()=>{stopped=true;request?.abort();if(timer)clearTimeout(timer)}
+        if(canPublish()&&!signal.aborted){setData(x);setErr('')}
+        return x
+      }catch(e){if(canPublish()){setData(null);setErr(String(e))}}
+    },2500)
   },[enabled])
   return {data:enabled?data:null,err:enabled?err:''}
 }
@@ -100,3 +96,4 @@ export default function HilegaCombinedDecisionAudit({poll,reports,primaryOnly=fa
     </>}
   </div>
 }
+
