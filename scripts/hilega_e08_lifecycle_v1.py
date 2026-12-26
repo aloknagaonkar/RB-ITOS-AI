@@ -28,6 +28,9 @@ OPEN = clock(9, 15)
 CLOSE = clock(15, 30)
 CAP_PREFIX = "hilega-e08-independent-feed-capture-"
 VAL_PREFIX = "hilega-e08-primary-live-shadow-"
+CONTINUITY_V1_SHA = "3dfc7558e8bdc276d641acdfb3811feee7dc4d29cef8b41d3a85dcad2a1dfa72"
+CONTINUITY_V2_SHA = "5bdef6f2dd104a18502cd3ab57db0da0c63bc0f2452b7722c1a77729600c3d44"
+CONTINUITY_V2_PATH = "research/hilega-e08/continuity_v2/live_profile_validation.py"
 
 
 def need(ok, reason):
@@ -245,13 +248,19 @@ class Lifecycle:
         for name, digest in pins.items():
             need(Path(name).name == name and sha(regular(source / name)) == digest,
                  "STAGE_PIN_MISMATCH:" + name)
+        # Upgrade only a brand-new report; never edit prior session evidence.
+        need(pins["live_profile_validation.py"] in (CONTINUITY_V1_SHA, CONTINUITY_V2_SHA),
+             "UNREVIEWED_PREVIOUS_VALIDATOR")
+        candidate = regular(self.repo / CONTINUITY_V2_PATH)
+        need(sha(candidate) == CONTINUITY_V2_SHA, "CONTINUITY_V2_PIN_MISMATCH")
         need(within_start_window(self.now()), "PREOPEN_WINDOW_EXPIRED")
         report = Path(tempfile.mkdtemp(prefix="e08-20-20-live-validation.", dir=self.home))
         token = report.name.rsplit(".", 1)[-1]
         for name, digest in pins.items():
             raw = regular(source / name)
             need(sha(raw) == digest, "STAGE_PIN_MISMATCH:" + name)
-            (report / name).write_bytes(raw)
+            (report / name).write_bytes(candidate if name == "live_profile_validation.py" else raw)
+        plan["stage_hashes"] = {**pins, "live_profile_validation.py": CONTINUITY_V2_SHA}
         capture = report / "capture"
         private_dir(capture)
         raw = json.dumps(seed, allow_nan=False).encode()
