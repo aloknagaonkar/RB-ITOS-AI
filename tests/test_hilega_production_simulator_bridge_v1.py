@@ -31,9 +31,15 @@ def buys(env):return [o for o in env[1].orders() if o['side']=='BUY']
 def sells(env):return [o for o in env[1].orders() if o['side']=='SELL']
 def entry(env):return env[2].process(record())
 def move(env,t):env[3][0]=datetime.fromisoformat(stamp(t))
-def test_current_policy_version_is_pinned():
-    from market_lab.hilega_combined_policy_v1 import POLICY_ID,VERSION
-    assert (b.POLICY,b.VERSION)==(POLICY_ID,VERSION)
+def test_legacy_fixture_bridge_remains_pinned_and_refuses_v15():
+    # This simulator is the legacy five-minute fixture bridge, not the
+    # registered closed Source worker. Never widen its acceptance contract.
+    assert (b.POLICY,b.VERSION)==('BULLISH_GAP2_FULL_WMA2','bullish-gap2-full-wma2-2.0.0-wma40-reversal')
+    from market_lab.hilega_rsi_two_route_v1 import VERSION
+    r=record()
+    r['payload']['strategy_version']=VERSION
+    with pytest.raises(Blocked,match='SOURCE_POLICY_OR_VERSION_MISMATCH'):
+        b.accepted(r)
 def test_armed_event_does_not_buy(env):
     r=env[2].process(record(names=['PATH1_ARMED_RSI_CROSS_EMA3_UP']))
     assert buys(env)==[] and r['production_execution_enabled'] is False

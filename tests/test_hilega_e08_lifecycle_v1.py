@@ -256,10 +256,18 @@ class LifecycleTests(unittest.TestCase):
                  "hilega_e08_independent_combined_v1.py", "hilega_combined_policy_v1.py")
         pins = {}
         for name in names:
-            raw = b"# fixture\n"
+            # Use the immutable archived artifacts for the two reviewed pins;
+            # synthetic filler remains limited to unrelated fake-system files.
+            raw = ((ROOT / "research/hilega-e08/primary_stage" / name).read_bytes()
+                   if name in ("live_profile_validation.py", "hilega_combined_policy_v1.py")
+                   else b"# fixture\n")
             (old / name).write_bytes(raw)
             pins[name] = hashlib.sha256(raw).hexdigest()
         life.atomic(old / "PLAN.json", dict(stage_hashes=pins))
+        for rel in (life.V15_POLICY_PATH, life.V15_ENGINE_INIT, life.CONTINUITY_V2_PATH):
+            path = self.repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((ROOT / rel).read_bytes())
         self.old_pointer = dict(model="HILEGA_E08_COMBINED_LIVE_VIEW_V1",
                                 profile="20/20", strategy_mode=life.MODE,
                                 session="2026-12-22", report_directory=str(old))
@@ -390,7 +398,7 @@ class CausalBackfillTests(unittest.TestCase):
         def require(ok, reason):
             if not ok:
                 raise ValueError(reason)
-        cls = extracted_class(ROOT / "research/hilega-e08/live_profile_validation.py", "Candles", None,
+        cls = extracted_class(ROOT / life.CONTINUITY_V2_PATH, "Candles", None,
             dict(local=local, require=require, timedelta=timedelta, hashlib=hashlib,
                  json=json, encode=lambda v: json.dumps(v, sort_keys=True)))
         db = sqlite3.connect(":memory:")
@@ -418,3 +426,4 @@ class CausalBackfillTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

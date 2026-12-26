@@ -363,6 +363,13 @@ class Publisher:
                     ws.close()
                 except Exception:
                     pass
+                # A failed/slow close is not proof of retirement. Keep the
+                # generation blocked until the old transport actually closes.
+                current_ws = getattr(feeder, 'ws', None)
+                if any(getattr(sock, 'sock', None) is not None or
+                       getattr(sock, 'keep_running', False)
+                       for sock in (ws, current_ws) if sock is not None):
+                    return False
         self.streamer = None
         self.cache.clear()
         return True
