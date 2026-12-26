@@ -12,7 +12,7 @@ type Gate = {status: string; label: string; detail: string}
 type Bias = {label:string; tone:"BULLISH"|"BEARISH"|"CHOPPY"|"WARMUP"}
 type Guidance = {tone:"INSIDE"|"KEEP"|"SHIFT"; distance:number; label:string; suggested_base:number|null; can_shift:boolean}
 type Commentary = {market_bias?:Bias; outlook_ahead?:string; signal_hit: boolean; cricket_badge_type: string; cricket_badge: string; cricket_score: string; direction: string|null; gates_passed_count: number; gate_1_level: Gate; gate_2_signal: Gate; gate_3_oi_reaction: Gate; candle_execution_guide: {stage_badge:string; target_candle_window:string; chart_rule:string; execution_action:string; candle_close_verified:boolean}; market_range_details:string; bullish_next_step:string; bearish_next_step:string; why_trade_decision:string; table_note:string}
-type QuadrantLeg={strike:number|null;side:string|null;quadrant:string;reason:string;price_pct?:number;oi_change_lakhs?:number;from_at?:string;to_at?:string}
+type QuadrantLeg={strike:number|null;side:string|null;quadrant:string;reason:string;price_before?:number;price_now?:number;price_change?:number;oi_before?:number;oi_now?:number;oi_change?:number;span_seconds?:number;price_pct?:number;oi_change_lakhs?:number;from_at?:string;to_at?:string}
 type Quadrants={version:string;traded:QuadrantLeg;opposing_wall:QuadrantLeg}
 type ShadowDecision={time:string;observation_id:number;statuses:Record<'E'|'F',string>;quadrants:Quadrants;body?:unknown}
 type ShadowState={session:string;positions:Record<'E'|'F',unknown>;trades:unknown[];decisions:ShadowDecision[]}
@@ -59,7 +59,44 @@ function QuadrantPanel({value,decision,status,compact=false}:{value?:Quadrants;d
   </div>
 }
 
-function Advisory({value, alt, mode, status, snap, decision}: {decision?:ShadowDecision;value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null}) {
+const qNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)
+const qDelta=(v:number|undefined,unit:string)=>qNumber(v)?(v>0?'+':'')+v.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})+unit:'—'
+const qExplanation:Record<string,string>={
+  LONG_BUILDUP:'Premium rising + OI rising — consistent with long buildup.',
+  SHORT_BUILDUP:'Premium falling + OI rising — consistent with short buildup.',
+  SHORT_COVERING:'Premium rising + OI falling — consistent with short covering.',
+  LONG_UNWINDING:'Premium falling + OI falling — consistent with long unwinding.',
+  FLAT:'Premium or OI unchanged — no directional quadrant.'
+}
+function QuadrantDetail({label,leg}:{label:string;leg?:QuadrantLeg}) {
+  const comparable=Boolean(leg&&leg.quadrant!=='UNAVAILABLE')
+  const oiPct=comparable&&qNumber(leg?.oi_before)&&leg.oi_before>0&&qNumber(leg?.oi_change)?leg.oi_change/leg.oi_before*100:undefined
+  const interval=comparable&&leg?.from_at&&leg.to_at?ist(leg.from_at)+'–'+ist(leg.to_at)+' IST':null
+  return <div className="oi-q-overview-cell">
+    <small>{label}</small>
+    <div className="oi-q-overview-contract">{qNumber(leg?.strike)&&leg?.side?'NIFTY '+fmt(leg.strike)+' '+leg.side:'Contract unavailable'}</div>
+    <div><QuadrantBadge leg={leg}/></div>
+    <div className="oi-q-overview-metric"><small>Option premium</small><b>{comparable&&qNumber(leg?.price_before)&&qNumber(leg?.price_now)?money(leg.price_before)+' → '+money(leg.price_now):'—'}</b><small>{comparable?qDelta(leg?.price_change,' pts')+' · '+qDelta(leg?.price_pct,'%'):'—'}</small></div>
+    <div className="oi-q-overview-metric"><small>Open interest</small><b>{comparable&&qNumber(leg?.oi_before)&&qNumber(leg?.oi_now)?lakhs(leg.oi_before)+' → '+lakhs(leg.oi_now):'—'}</b><small>{comparable?qDelta(qNumber(leg?.oi_change)?leg.oi_change/100000:leg?.oi_change_lakhs,' L')+' · '+qDelta(oiPct,'%'):'—'}</small></div>
+    <small>{interval?'Comparison: '+interval+(qNumber(leg?.span_seconds)?' · '+Math.round(leg.span_seconds)+'s':''):'Comparison unavailable'}</small>
+    <p>{comparable&&leg?qExplanation[leg.quadrant]??'No comparable classification.':leg?.reason?'Evidence unavailable: '+leg.reason.replaceAll('_',' '):'No comparable evidence recorded.'}</p>
+  </div>
+}
+function QuadrantOverview({value,decision,status}:{value?:Quadrants;decision?:ShadowDecision;status:string}) {
+  const historical=status!=='AVAILABLE'
+  return <section className="panel oi-card oi-quadrant-overview" aria-label="Price + OI Confirmation">
+    <div className="oi-between oi-q-overview-header"><h3>Price + OI Confirmation</h3><span className="oi-pill">{historical?'ITM · '+status.replaceAll('_',' ')+' · Historical':'ITM · Shadow only'}</span></div>
+    <div className="oi-q-overview-grid">
+      <QuadrantDetail label="Traded ITM" leg={value?.traded}/>
+      <QuadrantDetail label="Opposing tactical wall" leg={value?.opposing_wall}/>
+      <div className="oi-q-overview-cell"><small>Row E · Reference model</small><div><span className="oi-pill">{decision?.statuses.E?.replaceAll('_',' ')??(historical?'NOT EVALUATED':'WAIT')}</span></div><p>Original Row E conditions.</p></div>
+      <div className="oi-q-overview-cell"><small>Row F · Shadow model</small><div><span className={'oi-pill '+(historical?'':decision?.statuses.F==='ENTRY_MODELED'?'oi-positive':decision?.statuses.F==='BLOCKED'?'oi-negative':'oi-warning')}>{decision?.statuses.F?.replaceAll('_',' ')??(historical?'NOT EVALUATED':'WAIT')}</span></div><p>Separate ITM quadrant eligibility.</p></div>
+    </div>
+    <small className="oi-q-overview-footer">{historical?'Historical or unavailable feed — no live entry.':'Verified candle and independent shadow eligibility required. No broker orders.'}</small>
+  </section>
+}
+
+function Advisory({value, alt, mode, status, snap}: {value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null}) {
   const fb = (() => {
     if (!snap || value?.strike != null) return null
     const s0 = snap.support?.[0], r0 = snap.resistance?.[0]
@@ -111,14 +148,13 @@ function Advisory({value, alt, mode, status, snap, decision}: {decision?:ShadowD
         {(alt?.strike ?? fb?.secondary.strike) != null && <div className="oi-between" style={{borderTop:'1px solid #53647755',marginTop:8,paddingTop:8}}><small>{aTag}: <b>NIFTY {fmt(alt?.strike ?? fb?.secondary.strike)} {alt?.side ?? fb?.secondary.side}</b></small><small>LTP <b>{money(alt?.ltp)}</b></small></div>}
       </div>
     })()}
-    <QuadrantPanel value={snap?.quadrants} decision={decision} status={status}/>
     <small>Finalized Row E (71.9% Win · 3.15 PF): ≤20p Wall + PCR (≥0.90 CE / ≤1.15 PE) + 09:30–14:00 IST + 3m body close · Exit: No Trail (1 lot) / 50% at +25p (2 lots) · Max 2 SL/day. No automatic order execution.</small>
   </section>
 }
 
 const cricketColor = (c?: Commentary) => !c ? '' : c.cricket_badge_type==='HIT' ? (c.direction==='BULLISH'?'oi-positive':'oi-negative') : c.cricket_badge_type==='BUILDING'?'oi-warning':''
 const gateColor = (status: string) => status==='PASS'?'oi-positive':status==='FAIL'?'oi-negative':'oi-warning'
-function CommentaryPanel({value,status,quadrants,decision}:{value?:Commentary;status:string;quadrants?:Quadrants;decision?:ShadowDecision}) {
+function CommentaryPanel({value,status}:{value?:Commentary;status:string}) {
   if(!value) return <section className="panel oi-card"><h3>Live 3-Minute Market Commentary</h3><p>Awaiting a comparable PCR snapshot.</p></section>
   const guide=value.candle_execution_guide, available=status==='AVAILABLE'
   const stageClass=!available?'oi-warning':guide.stage_badge==='ENTRY WINDOW OPEN'?(value.direction==='BULLISH'?'oi-positive':'oi-negative'):guide.stage_badge.includes('LATE')?'oi-late':guide.stage_badge.includes('SIDEWAYS')?'':'oi-warning'
@@ -129,7 +165,6 @@ function CommentaryPanel({value,status,quadrants,decision}:{value?:Commentary;st
       <span className={'oi-pill '+cricketColor(value)}>{value.cricket_score}</span>
     </div></div>
     <div className="oi-gates">{[value.gate_1_level,value.gate_2_signal,value.gate_3_oi_reaction].map((g,i)=><div className="oi-gate" key={g.label}><div className="oi-between"><b>Gate {i+1}: {g.label}</b><span className={'oi-pill '+gateColor(g.status)}>{g.status}</span></div><p>{g.detail}</p></div>)}</div>
-    <QuadrantPanel value={quadrants} decision={decision} status={status} compact/>
     {value.outlook_ahead&&<div className="oi-outlook"><h4>Outlook Ahead{!available?" · historical":""}</h4><p>{value.outlook_ahead}</p></div>}
     <div className="oi-entry-guide"><h3>3-Min Chart &amp; Entry Execution</h3><div className="oi-entry-window">{available?guide.target_candle_window:'Historical snapshot: '+guide.target_candle_window}</div><p>{guide.chart_rule}</p><strong>{available?guide.execution_action:'Do not act on stale or historical OI. Wait for a fresh observation.'}</strong><small>OI snapshots do not verify candle OHLC. Confirm the completed candle body on the chart; no automatic order execution.</small></div>
     <div className="oi-commentary-row"><h4>1. Current Market Range &amp; Details</h4><p>{value.market_range_details}</p></div>
@@ -331,8 +366,9 @@ export default function NiftyThreeStrikeOi() {
       <small>Read-only PCR observations · three-minute snapshots · exchange OI publication time unknown · no order execution</small>
     </section>
     {tab==='backtest' ? <BacktestAuditView/> : <>
-    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)}/><Walls rows={s?.resistance??[]} support={false}/></div>
-    <CommentaryPanel quadrants={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
+    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s}/><Walls rows={s?.resistance??[]} support={false}/></div>
+    <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status}/>
+    <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
     <div className="oi-analysis-grid">
       <section className="panel oi-card">
         <div className="oi-kpis"><div><small>NIFTY 50 Spot</small><strong>{fmt(s?.spot)}</strong></div><div><small>PCR (±500)</small><strong>{fmt(s?.pcr)}</strong></div><div><small>Net 3-Strike Diff</small><strong className={signClass(s?.difference)}>{lakhs(s?.difference)}</strong></div></div>
