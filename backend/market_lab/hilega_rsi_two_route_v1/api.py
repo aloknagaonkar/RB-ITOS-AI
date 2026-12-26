@@ -162,12 +162,3 @@ def configuration_session(session_date:str,configuration:str):
 # E08 observation-only endpoints; existing replay routes unchanged.
 from ..hilega_e08_shadow_api_v1 import router as e08_router
 router.include_router(e08_router)
-
-
-@router.get('/trades')
-def unified_trade_monitor(session_date: str | None = None):
-    from ..trade_monitor_v1 import get_trades
-    try:
-        return get_trades(repo(), session_date)
-    except ValueError:
-        raise HTTPException(422, "Invalid IST session date") from None
