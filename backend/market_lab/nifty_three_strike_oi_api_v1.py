@@ -87,3 +87,12 @@ def backtest_ledger():
         except (OSError, ValueError, KeyError, TypeError):
             pass
     return result
+
+
+@router.get("/api/nifty-three-strike-oi/trades")
+def trade_monitor(session_date: str | None = None):
+    from .trade_monitor_v1 import get_trades
+    try:
+        return get_trades(ROOT, session_date)
+    except ValueError:
+        raise HTTPException(422, "Invalid IST session date") from None
