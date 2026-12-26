@@ -1,3 +1,4 @@
+import {startE08Polling} from './hilegaE08Polling'
 import E08TradeAudit from './hilegaE08TradeAudit'
 import HilegaVwapAudit from './hilegaVwapAudit'
 import HilegaPcrAuditCard from './hilegaPcrContext'
@@ -834,15 +835,15 @@ export default function HilegaDecisionTable({reports,mode,fetchDetail,visibleUnt
     if(mode!=='LIVE'||!open||!fetchDetail)return
     if(contextual.find(x=>auditKey(x.report)===open)?.report.conditions?.latest_strategy_audit)return
     let active=true
-    const refresh=async()=>{
+    const refresh=async(_signal:AbortSignal,canPublish:()=>boolean)=>{
       const current=contextual.find(x=>auditKey(x.report)===open)
       const group=current?lifecycleGroup(current.origin,open):[]
       const checkpoints=[...new Set((group.length?group.map(x=>x.report.checkpoint):[open]))]
       const values=await Promise.all(checkpoints.map(async cp=>[cp,await fetchDetail(cp)] as const))
-      if(active)setDetails(prev=>({...prev,...Object.fromEntries(values)}))
+      if(active&&canPublish())setDetails(prev=>({...prev,...Object.fromEntries(values)}))
     }
-    const id=window.setInterval(()=>{refresh().catch(e=>{if(active)setError(`Live audit refresh failed: ${String(e)}`)})},5000)
-    return()=>{active=false;window.clearInterval(id)}
+    const stop=startE08Polling(async(signal,canPublish)=>{try{await refresh(signal,canPublish)}catch(e){if(active&&canPublish())setError(`Live audit refresh failed: ${String(e)}`)}},5000,false)
+    return()=>{active=false;stop()}
   },[mode,open,fetchDetail,contextual])
   async function toggle(row:DecisionRow){
     const r=row.report

@@ -1,3 +1,4 @@
+import {startE08Polling} from './hilegaE08Polling'
 import {useEffect,useState} from 'react'
 export const fmt=(x:any)=>typeof x==='number'&&Number.isFinite(x)?x.toLocaleString('en-IN',{maximumFractionDigits:3}):'—'
 const words=(x:any)=>String(x??'UNAVAILABLE').replaceAll('_',' ')
@@ -16,14 +17,14 @@ async function loadShared(at:string|undefined,horizon:number){
  finally{clearTimeout(timer);entry.pending=undefined;if(shared.size>128){const victim=[...shared.keys()].find(k=>k!==key&&!shared.get(k)?.pending);if(victim)shared.delete(victim)}}})()
  return entry.pending
 }
-export function usePcrContext(at?:string,expiry?:string,horizon=300){
+export function usePcrContext(at?:string,expiry?:string,horizon=300,enabled=true){
  const [data,setData]=useState<any>(null)
- useEffect(()=>{let active=true
- const poll=async()=>{if(document.hidden)return;const x=await loadShared(at,horizon)
- if(active)setData(expiry&&x.expiry!==expiry?{status:'UNAVAILABLE',reason:'CONTRACT_EXPIRY_NOT_COLLECTED',panels:[],strikes:[]}:x)}
- setData(null);void poll();const interval=at?null:setInterval(poll,15000)
- document.addEventListener('visibilitychange',poll)
- return()=>{active=false;if(interval)clearInterval(interval);document.removeEventListener('visibilitychange',poll)}},[at,expiry,horizon])
+ useEffect(()=>{if(!enabled)return;let active=true
+ const poll=async(_signal?:AbortSignal,canPublish=()=>!document.hidden)=>{if(document.hidden)return;const x=await loadShared(at,horizon)
+ if(active&&canPublish())setData(expiry&&x.expiry!==expiry?{status:'UNAVAILABLE',reason:'CONTRACT_EXPIRY_NOT_COLLECTED',panels:[],strikes:[]}:x);return x}
+ setData(null);if(!at){const stop=startE08Polling(poll,15000);return()=>{active=false;stop()}}
+ const resume=()=>{void poll()};resume();document.addEventListener('visibilitychange',resume)
+ return()=>{active=false;document.removeEventListener('visibilitychange',resume)}},[at,expiry,horizon,enabled])
  return data
 }
 export function strikeBias(data:any,strike:number,key:string){

@@ -1,3 +1,4 @@
+import {startE08Polling} from './hilegaE08Polling'
 import {useEffect,useState} from 'react'
 import type {Json} from './hilegaCombinedDecisionRows'
 
@@ -16,21 +17,17 @@ export default function HilegaE08ValidationMonitor({session}:{session:string}){
  useEffect(()=>{
   setResult(null);setError('')
   if(!session)return
-  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,controller:AbortController|undefined
-  const poll=async()=>{
-   controller=new AbortController()
-   const timeout=setTimeout(()=>controller?.abort(),8000)
+  const poll=async(signal:AbortSignal,canPublish:()=>boolean)=>{
    try{
-    const r=await fetch(ROOT+'?'+new URLSearchParams({session}),{signal:controller.signal,cache:'no-store'})
+    const r=await fetch(ROOT+'?'+new URLSearchParams({session}),{signal,cache:'no-store'})
     if(!r.ok)throw Error('Monitor HTTP '+r.status)
     const value=await r.json()
     if(!monitorResponse(value,session))throw Error('Monitor identity unavailable')
-    if(!stopped){setResult({session,data:value});setError('')}
-   }catch(e){if(!stopped){setResult(null);setError(String(e))}}
-   finally{clearTimeout(timeout);if(!stopped)timer=setTimeout(poll,20000)}
+    if(canPublish()){setResult({session,data:value});setError('')}
+    return value
+   }catch(e){if(canPublish()){setResult(null);setError(String(e))}}
   }
-  void poll()
-  return()=>{stopped=true;controller?.abort();if(timer)clearTimeout(timer)}
+  return startE08Polling(poll,20000)
  },[session])
  const data=result?.session===session?result.data:null
  const available=data?.status==='MONITOR_AVAILABLE'?data:null

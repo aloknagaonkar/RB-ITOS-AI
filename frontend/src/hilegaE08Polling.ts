@@ -16,11 +16,11 @@ function parts(ms: number) {
 function explicitlyClosed(reading: Reading|undefined, now: number) {
   if (!reading || !reading.value || typeof reading.value !== 'object') return false
   const x = reading.value as Record<string, unknown>
-  const session = x.session_date ?? x.session
+  const session = x.session_date ?? x.session ?? x.date
   // Previous-day completed reviews must not throttle today's opening.
   if (parts(reading.at).day !== parts(now).day ||
       (typeof session === 'string' && session !== parts(now).day)) return false
-  const market = x.market_status ?? x.marketStatus
+  const market = x.market_status ?? x.marketStatus ?? x.data_status
   return [market,x.status].some(s => s === 'CLOSED' || s === 'NON_TRADING_DAY' ||
     s === 'MARKET_CLOSED' || s === 'SESSION_REVIEW_COMPLETE')
 }
@@ -32,7 +32,7 @@ export function e08PollingDelay(activeMs: number, reading?: Reading, now=Date.no
   if(nonTrading||p.minute<(special?860:555)||p.minute>=930||explicitlyClosed(reading,now))return 30000
   return activeMs
 }
-export function startE08Polling(run: (signal:AbortSignal,canPublish:()=>boolean)=>Promise<unknown>, activeMs:number) {
+export function startE08Polling(run: (signal:AbortSignal,canPublish:()=>boolean)=>Promise<unknown>, activeMs:number, immediate=true) {
   let stopped=false, pending=false, request:AbortController|undefined
   let generation=0
   let wake:ReturnType<typeof setTimeout>|undefined
@@ -68,7 +68,8 @@ export function startE08Polling(run: (signal:AbortSignal,canPublish:()=>boolean)
     else void poll()
   }
   document.addEventListener('visibilitychange',visibility)
-  void poll()
+  if(immediate) void poll()
+  else if(!document.hidden) wake=setTimeout(()=>{void poll()},e08PollingDelay(activeMs))
   return ()=>{
     stopped=true;pending=false;clearWake();request?.abort()
     document.removeEventListener('visibilitychange',visibility)

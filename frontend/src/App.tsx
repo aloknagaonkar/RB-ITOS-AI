@@ -1,3 +1,4 @@
+import {startE08Polling} from './hilegaE08Polling'
 import OperationalReadiness from './operationalReadiness'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Config, Detail, Point, Result, State } from './types'
@@ -19,8 +20,8 @@ const titles = {fixed: 'Fixed morning ATM', moving: 'Moving ATM', full: 'Full ex
 const colors = {fixed: '#52dac0', moving: '#a499ff', full: '#8d9eae'}
 const signed = (v: number|null|undefined, digits = 0) => v == null ? '—' : `${v > 0 ? '+' : ''}${number(v, digits)}`
 
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch('/api' + path, body === undefined ? undefined : {
+async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch('/api' + path, body === undefined ? {signal} : {signal,
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
   })
   if (!response.ok) {
@@ -131,13 +132,10 @@ export default function App() {
   useEffect(() => {
     if (!['PCR workspace', 'Data health', 'Configuration', 'Historical research'].includes(tab)) return
     let active = true
-    let inFlight = false
-    const poll = async () => {
-      if (inFlight) return
-      inFlight = true
+    const poll = async (signal:AbortSignal,canPublish:()=>boolean) => {
       try {
-        const data = await api<State>('/state?history_limit=1')
-        if (active) {
+        const data = await api<State>('/state?history_limit=1',undefined,signal)
+        if (active && canPublish()) {
           setState(previous => {
             if (tabRef.current !== 'PCR workspace' || !previous || previous.config_id !== data.config_id || previous.history.length <= 1) return data
             const newest = data.history[0]
@@ -146,14 +144,13 @@ export default function App() {
           setDraft(old=>old ?? data.config); setError('')
           if (tabRef.current === 'PCR workspace') refreshPcr(data)
         }
+        return data
       }
-      catch (e) {if(active) setError((e as Error).message)}
-      finally {inFlight = false}
+      catch (e) {if(active&&canPublish()) setError((e as Error).message)}
     }
-    void poll()
+    const stop=startE08Polling(poll,15000)
     void api<{properties: typeof schema}>('/config-schema').then(s => {if(active) setSchema(s.properties)}).catch(()=>{})
-    const timer = setInterval(poll, 15000)
-    return () => {active = false; clearInterval(timer)}
+    return () => {active = false; stop()}
   }, [tab])
   useEffect(() => {
     if (tab !== 'PCR workspace' || !state || state.history.length > 1) return

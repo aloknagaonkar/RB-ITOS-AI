@@ -39,6 +39,23 @@ def atomic(path,body):
     try:os.chmod(temporary,0o600);os.replace(temporary,path)
     finally:temporary.unlink(missing_ok=True)
 
+REQUEST_REFRESH_SECONDS=8
+
+def publish_request(path,keys,current,force=False):
+    # Compare the actual shared on-disk request, not a private cache: the API
+    # can also publish it. Keep the request comfortably inside its 30s TTL.
+    if not force and not path.is_symlink():
+        try:
+            if path.stat().st_size>65536:raise ValueError("REQUEST_TOO_LARGE")
+            previous=json.loads(path.read_text())
+            stamp=datetime.fromisoformat(previous['requested_at'])
+            age=(current-stamp).total_seconds()
+            if previous['instrument_keys']==keys and 0<=age<REQUEST_REFRESH_SECONDS:
+                return False
+        except (OSError,ValueError,KeyError,TypeError):pass
+    atomic(path,dict(requested_at=current.isoformat(),instrument_keys=keys))
+    return True
+
 def tick(root,read_dashboard,current=None):
     current=current or datetime.now(timezone.utc)
     if current.tzinfo is None:raise ValueError('AWARE_PUBLISHER_CLOCK_REQUIRED')
@@ -49,7 +66,7 @@ def tick(root,read_dashboard,current=None):
     except Exception as exc:
         keys=[];status='TRADE_READ_MODEL_UNAVAILABLE';error=type(exc).__name__
     # Empty/unavailable active state must not retain yesterday's subscriptions.
-    atomic(output/'active-mark-requests.json',dict(requested_at=current.isoformat(),instrument_keys=keys))
+    publish_request(output/'active-mark-requests.json',keys,current)
     report=dict(model='HILEGA_SERVER_DISPLAY_SUBSCRIPTIONS_V1',generated_at=current.isoformat(),
                 status=status,error_type=error,instrument_count=len(keys),browser_required=False,
                 strategy_evaluated=False,orders_enabled=False)
@@ -62,7 +79,9 @@ def main():
     parser.add_argument('--probe',action='store_true')
     args=parser.parse_args();root=args.repo.resolve();sys.path.insert(0,str(root/'backend'))
     os.environ['LIVE_SHADOW_STRATEGY']='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT'
-    from market_lab.hilega_ui_journal_cache_v1 import read_dashboard
+    from market_lab.hilega_display_subscription_reader_v1 import CompactDisplayReader
+    from market_lab.hilega_combined_policy_v1 import VERSION
+    read_dashboard=CompactDisplayReader(VERSION).read_dashboard
     if args.probe:
         until=time.monotonic()+10
         while True:

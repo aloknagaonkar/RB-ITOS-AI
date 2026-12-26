@@ -1,3 +1,4 @@
+import {startE08Polling} from './hilegaE08Polling'
 import { useEffect, useRef, useState } from 'react'
 import { fmt } from './hilegaPcrContext'
 import './niftyThreeStrikeOi.css'
@@ -237,12 +238,15 @@ export default function NiftyThreeStrikeOi() {
   const active = useRef(true)
   const pending = useRef<AbortController|null>(null)
   const mutating = useRef(false)
-  const load = async (path=selectedDate.current?'/data?session_date='+encodeURIComponent(selectedDate.current):'/data', body?: object) => {
+  const load = async (path=selectedDate.current?'/data?session_date='+encodeURIComponent(selectedDate.current):'/data', body?: object, signal?:AbortSignal) => {
     if(selectedDate.current&&body!==undefined)return
     if (mutating.current || (pending.current && body===undefined)) return
     pending.current?.abort()
     const id = ++sequence.current
     const controller = new AbortController()
+    const cancel=()=>controller.abort()
+    signal?.addEventListener('abort',cancel,{once:true})
+    if(signal?.aborted)cancel()
     pending.current=controller
     if (body!==undefined) {mutating.current=true;setBusy(true)}
     const timeout = window.setTimeout(()=>controller.abort(), 12000)
@@ -250,7 +254,7 @@ export default function NiftyThreeStrikeOi() {
       const r = await fetch(api+path,{signal:controller.signal,...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})})
       if (!r.ok) throw Error((await r.json().catch(()=>null))?.detail || 'Three-strike data unavailable')
       const result: Data = await r.json()
-      if (active.current && id===sequence.current) {
+      if (active.current && !signal?.aborted && id===sequence.current) {
         if(!selectedDate.current&&result.status==='AVAILABLE'&&result.latest){
           const action=result.latest.recommendations[selectedMode.current].action
           const previous=lastSignal.current
@@ -260,8 +264,9 @@ export default function NiftyThreeStrikeOi() {
         } else {lastSignal.current=null}
         setData(result);setError('')
       }
-    } catch (e) { if (active.current && id===sequence.current) setError(e instanceof Error?e.message:'Request failed') }
-    finally {window.clearTimeout(timeout);if(id===sequence.current){pending.current=null;mutating.current=false;if(active.current)setBusy(false)}}
+      return result
+    } catch (e) { if (active.current && !signal?.aborted && id===sequence.current) setError(e instanceof Error?e.message:'Request failed') }
+    finally {signal?.removeEventListener('abort',cancel);window.clearTimeout(timeout);if(id===sequence.current){pending.current=null;mutating.current=false;if(active.current)setBusy(false)}}
   }
   const chooseDate=(day:string)=>{
     if(mutating.current)return
@@ -271,9 +276,8 @@ export default function NiftyThreeStrikeOi() {
   }
   useEffect(()=>{
     active.current=true
-    void load()
-    const timer=window.setInterval(()=>{if(!document.hidden&&!selectedDate.current)void load()},15000)
-    return ()=>{active.current=false;sequence.current++;pending.current?.abort();pending.current=null;mutating.current=false;window.clearInterval(timer);soundEnabled.current=false;void audio.current?.close().catch(()=>{});audio.current=null}
+    const stop=startE08Polling(async signal=>{if(!selectedDate.current)return load(undefined,undefined,signal)},15000)
+    return ()=>{active.current=false;sequence.current++;pending.current?.abort();pending.current=null;mutating.current=false;stop();soundEnabled.current=false;void audio.current?.close().catch(()=>{});audio.current=null}
   },[])
   const s = data?.latest
   const status = error ? 'UNAVAILABLE' : data?.status ?? 'LOADING'

@@ -1,3 +1,4 @@
+import {startE08Polling} from './hilegaE08Polling'
 import {useEffect,useState} from 'react'
 
 export async function fetchLive(url:string,signal?:AbortSignal,timeoutMs=8000):Promise<Response>{
@@ -17,27 +18,15 @@ export async function fetchLive(url:string,signal?:AbortSignal,timeoutMs=8000):P
   }finally{window.clearTimeout(timer);signal?.removeEventListener('abort',cancel)}
 }
 
-export function startLivePolling(run:()=>Promise<void>,intervalMs:number){
-  let stopped=false,busy=false,pending=false,timer:number|undefined
-  const poll=async()=>{
-    if(stopped||document.hidden)return
-    if(busy){pending=true;return}
-    busy=true
-    try{await run()}finally{
-      busy=false
-      if(!stopped){timer=window.setTimeout(()=>{pending=false;void poll()},pending?0:intervalMs)}
-    }
-  }
-  const resume=()=>{if(!document.hidden){window.clearTimeout(timer);void poll()}}
-  document.addEventListener('visibilitychange',resume);window.addEventListener('focus',resume)
-  void poll()
-  return ()=>{stopped=true;window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);window.removeEventListener('focus',resume)}
+export function startLivePolling(run:()=>Promise<unknown>,intervalMs:number){
+  return startE08Polling(async()=>run(),intervalMs)
 }
 
-export function useActiveLiveMarks(){
+export function useActiveLiveMarks(enabled=true){
   const [data,setData]=useState<any>(null),[error,setError]=useState('')
   const [received,setReceived]=useState(0),[clock,setClock]=useState(Date.now())
   useEffect(()=>{
+    if(!enabled)return
     let active=true;const controller=new AbortController()
     const stop=startLivePolling(async()=>{
       try{
@@ -46,11 +35,12 @@ export function useActiveLiveMarks(){
         const value=await r.json()
         if(value.model!=='HILEGA_ACTIVE_LIVE_MARKS_V1')throw new Error('Unexpected live mark response')
         if(active){setData(value);setReceived(Date.now());setError('')}
+        return value
       }catch(e){if(active)setError((e as Error).message)}
     },2000)
-    const tick=window.setInterval(()=>setClock(Date.now()),1000)
+    const tick=window.setInterval(()=>{if(!document.hidden)setClock(Date.now())},1000)
     return()=>{active=false;controller.abort();stop();window.clearInterval(tick)}
-  },[])
+  },[enabled])
   const find=(trade:any,key:string)=>{
     const q=(data?.quotes??[]).find((x:any)=>x.instrument_key===key&&x.direction===trade.direction&&x.signal_boundary===(trade.signal_boundary??trade.signal_bar))
     const age=q?.quote_timestamp?clock-Date.parse(q.quote_timestamp):Infinity

@@ -270,22 +270,23 @@ export default function HilegaMilegaShadow(){
   const [error,setError]=useState('')
   const [tradeDate,setTradeDate]=useState('')
   const [gapChecks,setGapChecks]=useState<Record<string,any>[]>([])
-  const liveMarks=useActiveLiveMarks()
+  const liveMarks=useActiveLiveMarks(workspaceMode==='LIVE')
   const dashboardRef=useRef<Dashboard|null>(null)
   const auditBaseRef=useRef<HilegaAudit[]>([])
   const directionalRef=useRef<any[]>([])
   const [uiUpdates,setUiUpdates]=useState<Record<string,string>>({})
 
   useEffect(()=>{
+    if(workspaceMode!=='LIVE')return
     let active=true;const failures:Record<string,string>={};const controller=new AbortController()
-    const wrap=(name:string,fn:()=>Promise<void>)=>async()=>{
-      try{await fn();delete failures[name];if(active)setUiUpdates(v=>({...v,[name]:new Date().toISOString()}))}
+    const wrap=(name:string,fn:()=>Promise<unknown>)=>async()=>{
+      try{const value=await fn();delete failures[name];if(active)setUiUpdates(v=>({...v,[name]:new Date().toISOString()}));if(active)setError(Object.values(failures).join(' · '));return value}
       catch(e){failures[name]=name+': '+(e as Error).message}
       if(active)setError(Object.values(failures).join(' · '))
     }
     const current=()=>active
     const stopStatus=startLivePolling(wrap('Status',async()=>{
-      const s=await getDirectional<DirectionalStatus>('/status?fast=true');if(active)setStatus(s)
+      const s=await getDirectional<DirectionalStatus>('/status?fast=true');if(active)setStatus(s);return s
     }),10000)
     const stopTrades=startLivePolling(wrap('Trades',async()=>{
       const d=await getDirectional<Dashboard>('/trade-dashboard');if(active){dashboardRef.current=d;setDashboard(d)}
@@ -324,24 +325,24 @@ export default function HilegaMilegaShadow(){
       if(errors.length)throw new Error(errors.join(' · '))
     }),5000)
     return()=>{active=false;controller.abort();stopStatus();stopTrades();stopChecks();stopAudit()}
-  },[])
+  },[workspaceMode])
 
   useEffect(()=>{
-    if(!expanded||expandedSide!=='CE')return
+    if(workspaceMode!=='LIVE'||!expanded||expandedSide!=='CE')return
     let active=true
     const stop=startLivePolling(async()=>{
       try{const r=await getBullish<AuditReport>('/audit-detail?checkpoint='+encodeURIComponent(expanded));if(active)setDetail(r)}
       catch{/* Existing recorded detail stays visible; panel polling continues. */}
     },10000)
     return()=>{active=false;stop()}
-  },[expanded,expandedSide])
+  },[expanded,expandedSide,workspaceMode])
 
   const activity=useMemo(()=>rows.filter(r=>r.transitions.length>0||(r.strategy.events_emitted||[]).length>0),[rows])
   const entries=useMemo(()=>activity.flatMap(r=>r.transitions.filter(isEntry).map(t=>({r,t}))),[activity])
   const exits=useMemo(()=>activity.flatMap(r=>r.transitions.filter(isExit).map(t=>({r,t}))),[activity])
   const latestEntry=entries[0]??null
   const latestExit=exits[0]??null
-  const activePcr=usePcrContext()
+  const activePcr=usePcrContext(undefined,undefined,300,workspaceMode==='LIVE')
   const activeTrades=useMemo(()=>dashboard?.trades.filter(t=>String(t.status).toUpperCase()==='ACTIVE')??[],[dashboard])
   const allExitedTrades=useMemo(()=>dashboard?.trades.filter(t=>String(t.status).toUpperCase()!=='ACTIVE')??[],[dashboard])
   const tradeDates=dateOptions(allExitedTrades.map(t=>sessionDay(t.signal_bar)))

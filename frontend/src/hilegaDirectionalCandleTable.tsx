@@ -1,3 +1,4 @@
+import {startE08Polling} from './hilegaE08Polling'
 import {useEffect,useMemo,useState} from 'react'
 
 export type DirectionalCandleRow={
@@ -55,23 +56,25 @@ export default function HilegaDirectionalCandleTable(
 
   useEffect(()=>{
     let active=true
-    const run=async()=>{
+    const controller=new AbortController()
+    const run=async(signal:AbortSignal,canPublish:()=>boolean)=>{
       setBusy(true);setError('')
       try{
         if(mode==='HISTORICAL'&&!sessionDate){setFeed(null);return}
         const url=mode==='LIVE'
           ? '/api/live-shadow/hilega-directional-candles/live'
           : `/api/live-shadow/hilega-directional-candles/historical?session_date=${encodeURIComponent(sessionDate??'')}`
-        const r=await fetch(url)
+        const r=await fetch(url,{signal})
         if(!r.ok)throw new Error(`Directional candles HTTP ${r.status}: ${await r.text()}`)
         const body=await r.json() as Feed
-        if(active)setFeed(body)
-      }catch(e){if(active){setFeed(null);setError(String(e))}}
+        if(active&&canPublish())setFeed(body)
+        return body
+      }catch(e){if(active&&canPublish()){setFeed(null);setError(String(e))}}
       finally{if(active)setBusy(false)}
     }
-    void run()
-    const id=mode==='LIVE'?window.setInterval(()=>void run(),15000):undefined
-    return()=>{active=false;if(id)window.clearInterval(id)}
+    const stop=mode==='LIVE'?startE08Polling(run,15000):undefined
+    if(mode==='HISTORICAL')void run(controller.signal,()=>active)
+    return()=>{active=false;stop?.();controller.abort()}
   },[mode,sessionDate])
 
   const rows=useMemo(()=>feed?.rows??[],[feed])
