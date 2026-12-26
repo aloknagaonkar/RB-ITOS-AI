@@ -89,6 +89,9 @@ def backtest_ledger():
     return result
 
 
+# Register both read-only aliases on the same mounted application router.
+# The sealed HILEGA source router may not load the live package's api.py.
+@router.get("/api/live-shadow/hilega-rsi-two-route/trades")
 @router.get("/api/nifty-three-strike-oi/trades")
 def trade_monitor(session_date: str | None = None):
     from .trade_monitor_v1 import get_trades
