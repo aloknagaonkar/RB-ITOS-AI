@@ -10,6 +10,9 @@ from .nifty_three_strike_oi_service_v1 import History, clock, market_open, slot
 def run(engine, history=None, sleep=time.sleep):
     history = history or History()
     captured = None
+    from .nifty_oi_row_f_shadow_v1 import Shadow
+    shadow=Shadow()
+    state=None
     while True:
         try:
             now = clock()
@@ -20,6 +23,10 @@ def run(engine, history=None, sleep=time.sleep):
                     captured = tick
         except Exception:
             logging.warning("Three-strike OI capture unavailable; independent retry")
+        try:
+            shadow.tick(engine,state,clock())
+        except Exception:
+            logging.warning("Row F shadow unavailable; existing OI service unchanged")
         sleep(10)
 
 
