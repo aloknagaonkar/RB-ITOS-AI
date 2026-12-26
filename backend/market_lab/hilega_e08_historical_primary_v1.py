@@ -20,6 +20,10 @@ POLICY="DEFER_AND_RECHECK_FRESH_SPOT_V2"
 MODEL="HILEGA_E08_COMBINED_LIVE_VIEW_V1"
 IST=ZoneInfo("Asia/Kolkata")
 STAGE_PINS = {'hilega_e08_spot_trailing_v1.py': '68a3d025f1186e82274cdf4b9cbd847c9d36f04f7285adafa7e218516c3c7bc9', 'hilega_e08_native_exit_candidate_v1.py': '66084a845988a1f48a4abc08d0ce1718fc9b39d8ff0ebb53b93b06fababe11b7', 'hilega_e08_native_observation_v1.py': 'fce82c02b6e3ceab4bbe5a83c0ad753541557be7f78b0fc49505ee4b18815693', 'hilega_e08_native_shadow_ledger_v1.py': 'f6e540eb6450838c95017c35697ebbc9b4733d5f3cfd0f0ad8ae9a2d9a822ae9', 'hilega_e08_independent_combined_v1.py': '2caab4572c670ec98f0df0056ef33f33e1502792ce10b1b14d211790748d4419', 'hilega_e08_trade_audit_v1.py': '3824b6f7f323316b16f4858b95d94a1def3faec676bdaaf6bff0842a38c736ff', 'hilega_e08_shadow_api_v1.py': '3012e5511475df388f91bb984848159cdd40e24f6b013d7bf51fe6d28976cc9b', 'hilega_combined_policy_v1.py': 'c81515bc78ebc5d21d60c90611da2cb83e8e68f72eef8f060b9fb5487a8a0f48', 'publisher.py': '16f8f8a5e12e7e3c815adf9b471f86a15867307ee6d6a320674df8b7579167a6', 'e08_independent_feed_tap.py': 'd3ade1644999a46dd0bfc0e1c89d07ed2b585ce3eb8ee7f7d91b027741296a23', 'live_profile_validation.py': '3dfc7558e8bdc276d641acdfb3811feee7dc4d29cef8b41d3a85dcad2a1dfa72', 'validate_dec18_live_session.py': 'e5d29d03e91c2e461f49bcb7156c189b844ce707224440522f7eccde10a57fb1', 'qualify_dec18_feed_audit_repair.py': '7a3b5201c7abe4f1c6ade2fc6c635644226da549a76205d09be8e3180f622128', 'replay.py': '8695001a3aadd7f6df7ae366a2c08840cd99fb0067ae700cde4dce60ec479a30', 'warmup_evidence_recovery.py': '192d300b4e708ff84550180f1c9a4704e0e4367132dfe75167bc616defb20c0e', 'test_native_exit_candidate.py': 'd9908ba5751c4b78fbb56c021357c0bc9c3acaef5b2f1a8d09cedf631343f718', 'test_warmup_evidence_recovery.py': '76fa8b0573334966f08625aa780634c9047e5f049318b0e703d92a51b36d54e3', 'test_independent_spot_capture.py': 'edb010ca952a31cd24af12a4372f6b6704d0d76e67c75ca530fade85d65845cf', 'test_e08.py': '8d81b28546b588517f4df2e494ed00f369958669ec65130436ebc0977f9af14c', 'test_trade_audit_view.py': '0bb0ba7b7cc3237558466110f357385783f440d999b1021f1801c5df89e3fb0e', 'test_boundary_deferred_recheck.py': '028c3a78bfe012edcee99cf0916d5e99c59fb2f1a83daa457481f1e462e9057a', 'test_native_e08.py': '02a0302c86ef601b1142cff4a1c6697b904d519d22c430f0686cf858bfc6372f', 'test_combined_live_view.py': 'dde3456e01357d2eea9857adcf6f068fe0cfbba0f5d1081cab1b8c09b24cc530', 'test_independent_combined_review.py': '199df2c93b2863c0a580f3db3ab21aeb62b81a44d98046ba9c15595e0491749c', 'test_validation_profiles.py': '1778f6a0d397748bbbe3c69cbdfef41c576d90fcf05cce75bab8a1105ebeb6b0', 'test_live_profile_validation.py': '3411009056f68fa809a061c738741ef3c0537bde0c6b11aba6818578d6ef4869', 'test_replay.py': '5ce0bf59a917d361aba08f3d2c510ac5e639533b3addf730611293a6af43970a', 'test_native_shadow_ledger.py': '15ff5537a3e70a7b470ca05b562a6d701b1bc7ac9af748f8662b05a6bd0b5d38', 'qualify_independent_combined.py': 'a47e1a36b7bf79fa3f3172663501d962827e10bc9f962b6dc1ca61e97761f290', 'run_primary_live_shadow.py': '8a0b1a3e196f8eeddbea0cdb4737b0f12b3eb6eb182a90080d6309d1b25c1e59', 'test_primary_live_shadow.py': 'd9c9e5fbf4e60c2344c711cd84d3b944e48ec9176565e37bdcf1635e0df9bd73', 'primary_stage_loader.py': '040dbff587d43a4d564de3edef215eb0071ebcef9c71bc664dbbb90e8ea4fc85', 'test_primary_overnight.py': '763939107d86626439d3ee2318c8888897770ec07d84af3021850fa128b4cb09'}
+V14_VERSION="rsi-two-route-1.4.0-3m-body60-zone-followup-old-directional"
+V15_VERSION="rsi-two-route-1.5.0-3m-entry-window-symmetric-old"
+V2_VALIDATOR_SHA="5bdef6f2dd104a18502cd3ab57db0da0c63bc0f2452b7722c1a77729600c3d44"
+V15_POLICY_SHA="9f976c61e524f3b8ddcabf8f44f97b9427b16c8d99c253e25dfe1f6e0ffcb13b"
 _BUSY=threading.BoundedSemaphore(1)
 
 class ReplayUnavailable(ValueError):
@@ -62,22 +66,67 @@ def pointer(root,day,*,recorded=False):
         raise ReplayUnavailable("NO_PRIMARY_RECORDED_SESSION",404)
     return p,private(Path(p["report_directory"])),private(Path(active["report_directory"]))
 
-def load_engine(root,code):
-    need(all(hashlib.sha256(raw(code/name,4*1024**2)).hexdigest()==pin for name,pin in STAGE_PINS.items()),"REPLAY_ENGINE_PIN_MISMATCH")
+def stage_pins(version):
+    need(version in (V14_VERSION,V15_VERSION),"REPLAY_ENGINE_VERSION_UNSUPPORTED")
+    if version==V15_VERSION:
+        return {**STAGE_PINS,"live_profile_validation.py":V2_VALIDATOR_SHA,
+                "hilega_combined_policy_v1.py":V15_POLICY_SHA}
+    return STAGE_PINS
+
+def verify_stage(code,version):
+    pins=stage_pins(version)
+    need(all(hashlib.sha256(raw(code/name,4*1024**2)).hexdigest()==pin for name,pin in pins.items()),"REPLAY_ENGINE_PIN_MISMATCH")
+    return pins
+
+def choose_stage(root,report,active,version,primary):
+    # Primary ledgers must use their own exact recorded module graph, never the
+    # currently active graph. Older comparator reports may lack that graph.
+    if primary:
+        verify_stage(report,version)
+        return report
+    for code in (report,active):
+        try:
+            verify_stage(code,version)
+            return code
+        except (ReplayUnavailable,OSError):
+            pass
+    # Legacy comparator replays can use a known, exact archived primary graph.
+    # No unverified manifest or arbitrary user-supplied module is imported.
+    for path in sorted((root/"config").glob("hilega-e08-combined-live-view-????-??-??.json"),reverse=True):
+        try:
+            p=obj(path,4096)
+            month_day=path.stem.removeprefix("hilega-e08-combined-live-view-")
+            if (p.get("model")!=MODEL or p.get("profile")!="20/20" or
+                p.get("strategy_mode")!=PRIMARY_MODE or p.get("session")!=month_day):continue
+            code=private(Path(p["report_directory"]))
+            verify_stage(code,version)
+            return code
+        except (ReplayUnavailable,OSError,ValueError,KeyError,TypeError):
+            continue
+    raise ReplayUnavailable("REPLAY_ENGINE_PIN_MISMATCH")
+
+def load_engine(root,code,version):
+    pins=verify_stage(code,version)
     sys.path[:0]=[str(code),str(root/"backend"),str(root),str(root/"hilega_policy_live")]
     with contextlib.redirect_stdout(sys.stderr):
         from primary_stage_loader import load_primary_modules
         need(Path(sys.modules["primary_stage_loader"].__file__).resolve()==code/"primary_stage_loader.py","REPLAY_LOADER_ORIGIN_MISMATCH")
-        load_primary_modules(code,STAGE_PINS)
+        load_primary_modules(code,pins)
     from market_lab import hilega_e08_independent_combined_v1 as M
     # The pinned recorded-stage adapter is version 1.4.0. Loading a 1.5
     # engine under that identity would invalidate every archived decision hash.
     from market_lab.hilega_rsi_two_route_v1.previous_v14.engine import Engine as FrozenEngine
     from market_lab.hilega_rsi_two_route_v1.previous_v14 import VERSION as frozen_version
     from market_lab.hilega_three_minute_v1 import hilega_combined_policy_v1 as native
-    need(native.VERSION == frozen_version, "REPLAY_ENGINE_VERSION_MISMATCH")
-    M.Engine = FrozenEngine
-    native.Engine = FrozenEngine
+    need(native.VERSION == M.VERSION == version, "REPLAY_ENGINE_VERSION_MISMATCH")
+    if version==frozen_version:
+        M.Engine = FrozenEngine
+        native.Engine = FrozenEngine
+    else:
+        from market_lab.hilega_rsi_two_route_v1 import VERSION as current_version
+        from market_lab.hilega_rsi_two_route_v1.engine import Engine
+        need(version==current_version and M.Engine is Engine and native.Engine is Engine,
+             "REPLAY_ENGINE_VERSION_MISMATCH")
     return M
 
 def replay(root,day,mode):
@@ -90,7 +139,9 @@ def replay(root,day,mode):
          and s.get("validation_only") is True and s.get("broker_execution_enabled") is False
          and s.get("native_owner_mutation") is False,"E08_SESSION_NOT_COMPLETE_OR_UNSAFE")
     need(set(s["models"])==({"combined-20-20"} if primary else {"legacy","combined-40-20","combined-20-20"}),"E08_REPLAY_PROFILE_SET_INVALID")
-    M=load_engine(root,code)
+    version=s.get("strategy_version") if primary else V14_VERSION
+    code=choose_stage(root,report,code,version,primary)
+    M=load_engine(root,code,version)
     from market_lab.hilega_three_minute_v1.hilega_combined_policy_v1 import POLICY_ID,VERSION
     from market_lab.hilega_three_minute_v1.warmup import required_sessions
     if primary:
