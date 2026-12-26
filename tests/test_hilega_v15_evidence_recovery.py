@@ -36,4 +36,18 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'MARKET_EVIDENCE_INCOMPLETE'):
                 m.extract_market(f,d)
 
+    def test_historical_strict_grid(self):
+        d=date(2026,12,24)
+        start=datetime.fromisoformat('2026-12-24T09:15:00+05:30')
+        candles=[[(start+timedelta(minutes=i)).isoformat(),100,101,99,100,0,0]
+                 for i in range(375)]
+        def raw(rows):
+            return json.dumps(dict(status='success',data=dict(candles=rows))).encode()
+        self.assertEqual(len(m.historical_rows(raw(candles[::-1]),d)),375)
+        for invalid in (candles[:-1], candles[:-1]+[candles[0]], candles+[[*candles[-1]]]):
+            with self.assertRaises(ValueError):
+                m.historical_rows(raw(invalid),d)
+        with self.assertRaises(ValueError):
+            m.historical_rows(raw(candles),date(2026,12,23))
+
 if __name__=='__main__':unittest.main()
