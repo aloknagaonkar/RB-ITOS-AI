@@ -50,4 +50,18 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.historical_rows(raw(candles),date(2026,12,23))
 
+    def test_historical_reviewed_postclose_extension(self):
+        d=date(2026,12,24)
+        start=datetime.fromisoformat('2026-12-24T09:15:00+05:30')
+        candles=[[(start+timedelta(minutes=i)).isoformat(),100,101,99,100,0,0]
+                 for i in range(384)]
+        def raw(rows):
+            return json.dumps(dict(status='success',data=dict(candles=rows))).encode()
+        self.assertEqual(m.historical_rows(raw(candles[::-1]),d),
+                         m.historical_rows(raw(candles[:375]),d))
+        for invalid in (candles[1:], candles+[candles[-1]], candles+[candles[0]],
+                        candles+[[ (start+timedelta(minutes=384)).isoformat(),100,101,99,100,0,0]]):
+            with self.assertRaises(ValueError):
+                m.historical_rows(raw(invalid),d)
+
 if __name__=='__main__':unittest.main()
