@@ -256,10 +256,14 @@ class LifecycleTests(unittest.TestCase):
                  "hilega_e08_independent_combined_v1.py", "hilega_combined_policy_v1.py")
         pins = {}
         for name in names:
-            raw = b"# fixture\n"
+            raw = ((ROOT / "research/hilega-e08/live_profile_validation.py").read_bytes()
+                   if name == "live_profile_validation.py" else b"# fixture\n")
             (old / name).write_bytes(raw)
             pins[name] = hashlib.sha256(raw).hexdigest()
         life.atomic(old / "PLAN.json", dict(stage_hashes=pins))
+        candidate = self.repo / life.CONTINUITY_V2_PATH
+        candidate.parent.mkdir(parents=True)
+        candidate.write_bytes((ROOT / life.CONTINUITY_V2_PATH).read_bytes())
         self.old_pointer = dict(model="HILEGA_E08_COMBINED_LIVE_VIEW_V1",
                                 profile="20/20", strategy_mode=life.MODE,
                                 session="2026-12-22", report_directory=str(old))
@@ -293,6 +297,25 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.manager.step()["status"], "SESSION_MONITORING")
         self.assertEqual(len(self.system.starts), 2)
         self.assertEqual(self.system.token_checks, 1)
+
+    def test_continuity_v2_new_stage_only(self):
+        before = Path(self.old_pointer["report_directory"])
+        old_plan = (before / "PLAN.json").read_bytes()
+        old_validator = (before / "live_profile_validation.py").read_bytes()
+        self.rollover()
+        report = Path(life.read(self.manager.pointer)["report_directory"])
+        pins = life.read(report / "PLAN.json")["stage_hashes"]
+        self.assertEqual(pins["live_profile_validation.py"], life.CONTINUITY_V2_SHA)
+        self.assertEqual(life.sha((report / "live_profile_validation.py").read_bytes()), life.CONTINUITY_V2_SHA)
+        self.assertEqual((before / "PLAN.json").read_bytes(), old_plan)
+        self.assertEqual((before / "live_profile_validation.py").read_bytes(), old_validator)
+
+    def test_tampered_continuity_candidate_fails_closed(self):
+        (self.repo / life.CONTINUITY_V2_PATH).write_bytes(b"tampered")
+        with self.assertRaisesRegex(RuntimeError, "CONTINUITY_V2_PIN_MISMATCH"):
+            self.manager.step()
+        self.assertFalse(self.system.starts)
+        self.assertEqual(life.read(self.manager.pointer), self.old_pointer)
 
     def test_manager_reboot_adopts_running_attempt(self):
         self.manager.step()
