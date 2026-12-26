@@ -588,6 +588,15 @@ class History:
             earlier = prior[:-1] if same_slot else prior
             state["base"] = active
             state["rows"] = earlier + [make_row(snap, ident, at, active, earlier)]
+            # Additive evidence: failure cannot alter the existing Row E data.
+            from . import nifty_oi_quadrant_v1 as q
+            new=state["rows"][-1]
+            try:
+                with engine.connect() as conn:
+                    new["quadrants"]=q.evidence(q.records(conn.exec_driver_sql,new,at),new,at)
+            except Exception:
+                new["quadrants"]={"version":q.VERSION,"traded":q.unavailable(None,None,"READ_UNAVAILABLE"),
+                                  "opposing_wall":q.unavailable(None,None,"READ_UNAVAILABLE")}
             self.save(state)
             return self.view(state, at)
 
