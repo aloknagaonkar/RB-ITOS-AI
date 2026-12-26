@@ -123,8 +123,20 @@ def historical_rows(raw, d):
     candles = body['data']['candles']
     need(isinstance(candles, list) and all(isinstance(r, list) and len(r) == 7
          for r in candles), 'HISTORICAL_CANDLE_FORMAT_INVALID')
-    return validate_rows([dict(zip(('timestamp','open','high','low','close','volume'),r[:6]))
-                          for r in candles], d)
+    # Upstox returned nine post-close minutes for this specific date.
+    # Discard only that reviewed extension, never pad or repair the trading grid.
+    end = datetime.combine(d,time(15,30),IST)
+    allowed_extra = {end+timedelta(minutes=i) for i in range(9)} if d==date(2026,12,24) else set()
+    seen = set()
+    regular = []
+    for r in candles:
+        t = stamp(r[0])
+        need(t not in seen, 'HISTORICAL_DUPLICATE_TIMESTAMP')
+        seen.add(t)
+        if t in allowed_extra:
+            continue
+        regular.append(dict(zip(('timestamp','open','high','low','close','volume'),r[:6])))
+    return validate_rows(regular, d)
 
 def fetch_dec24(live, d):
     import httpx
@@ -144,7 +156,9 @@ def fetch_dec24(live, d):
     rows = historical_rows(raw,d)
     return rows, dict(source='UPSTOX_HISTORICAL_V3', endpoint=url, fetched_at=datetime.now(IST).isoformat(),
                       file_sha256=hashlib.sha256(raw).hexdigest(),
-                      causal_live_continuity=False, candle_count=len(rows)), raw
+                      causal_live_continuity=False, candle_count=len(rows),
+                      provider_candle_count=len(json.loads(raw)['data']['candles']),
+                      excluded_postclose_count=len(json.loads(raw)['data']['candles'])-len(rows)), raw
 
 
 def verify_ledger(report, d, expected):
