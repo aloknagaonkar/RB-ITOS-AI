@@ -1,5 +1,5 @@
-"""Recover completed NIFTY minutes from local hash-chained evidence only.
-Writes a separate qualification root; never requests broker or changes live files.
+"""Recover completed NIFTY minutes from local hash-chained evidence.
+Optional explicit historical-data GET for 24 December only; no orders or live writes.
 """
 from argparse import ArgumentParser
 from datetime import date, datetime, time, timedelta
@@ -117,6 +117,36 @@ def extract_market(path, d):
     return prices(last_rows,d), dict(source=str(path),record_count=count,chain_tip=previous,
                                     file_sha256=raw_digest.hexdigest(),boundaries=selected)
 
+def historical_rows(raw, d):
+    body = json.loads(raw)
+    need(body.get('status') == 'success', 'HISTORICAL_RESPONSE_NOT_SUCCESS')
+    candles = body['data']['candles']
+    need(isinstance(candles, list) and all(isinstance(r, list) and len(r) == 7
+         for r in candles), 'HISTORICAL_CANDLE_FORMAT_INVALID')
+    return validate_rows([dict(zip(('timestamp','open','high','low','close','volume'),r[:6]))
+                          for r in candles], d)
+
+def fetch_dec24(live, d):
+    import httpx
+    from dotenv import dotenv_values
+    from urllib.parse import quote
+    need(d == date(2026,12,24), 'HISTORICAL_DATE_NOT_APPROVED')
+    token = os.getenv('UPSTOX_ACCESS_TOKEN') or dotenv_values(live/'.env').get('UPSTOX_ACCESS_TOKEN')
+    need(bool(token), 'UPSTOX_ACCESS_TOKEN_MISSING')
+    url = 'https://api.upstox.com/v3/historical-candle/'+quote(UNDERLYING,safe='')+'/minutes/1/'+str(d)+'/'+str(d)
+    try:
+        with httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
+            response = client.get(url, headers={'Authorization':'Bearer '+token,'Accept':'application/json'})
+    except httpx.HTTPError as exc:
+        raise ValueError('HISTORICAL_GET_FAILED:'+type(exc).__name__) from None
+    need(response.status_code == 200, 'HISTORICAL_HTTP_'+str(response.status_code))
+    raw = response.content
+    rows = historical_rows(raw,d)
+    return rows, dict(source='UPSTOX_HISTORICAL_V3', endpoint=url, fetched_at=datetime.now(IST).isoformat(),
+                      file_sha256=hashlib.sha256(raw).hexdigest(),
+                      causal_live_continuity=False, candle_count=len(rows)), raw
+
+
 def verify_ledger(report, d, expected):
     """Validate completed ledger identity, chain and final candle prefix."""
     status=json.loads((report/'STATUS.json').read_text())
@@ -156,6 +186,7 @@ def main():
     p.add_argument('--repo',type=Path,required=True)
     p.add_argument('--output-root',type=Path,required=True)
     p.add_argument('--e08-dec23-report',type=Path,required=True)
+    p.add_argument('--fetch-dec24-historical',action='store_true',help='Allow one read-only Upstox historical candles GET if local tape has no completed boundaries')
     a=p.parse_args()
     live=a.repo.resolve();out=a.output_root.resolve()
     need(out!=live and live not in out.parents and not out.exists(),'OUTPUT_MUST_BE_NEW_AND_OUTSIDE_LIVE')
@@ -165,14 +196,23 @@ def main():
     need(len(sessions)==38,'SESSION_COUNT_INVALID')
     days=sorted(set(sessions).union(*(required_sessions(d) for d in sessions)))
     recovered={}
+    provider_raw=None
     # Fail before writing a partial qualification root.
     for d in days:
         if d in RECOVER:
             source=live/'data/live-observation/hilega-directional-market-evidence-v1'/(str(d)+'.jsonl')
-            rows,proof=extract_market(source,d)
+            try:
+                rows,proof=extract_market(source,d)
+            except ValueError as exc:
+                if (not a.fetch_dec24_historical or d!=date(2026,12,24) or
+                    str(exc)!=f'MARKET_EVIDENCE_INCOMPLETE:{d}:boundaries=0:minutes=0'):
+                    raise
+                rows,proof,provider_raw=fetch_dec24(live,d)
+                proof['local_tape_sha256']=hashlib.sha256(source.read_bytes()).hexdigest()
+                proof['local_tape_completed_boundaries']=0
             if d==date(2026,12,23):
                 proof['e08_ledger']=verify_ledger(a.e08_dec23_report.resolve(),d,rows)
-            print('RECOVERED_VERIFIED_SESSION',d,len(rows),proof['chain_tip'],flush=True)
+            print('RECOVERED_VERIFIED_SESSION',d,len(rows),proof.get('chain_tip',proof['file_sha256']),flush=True)
         else:
             for path in candidates(live,d):
                 try:
@@ -193,6 +233,8 @@ def main():
         (target/(str(d)+'.json')).write_text(json.dumps(dict(model='HILEGA_ISOLATED_EVIDENCE_COPY_V1',
             session_date=str(d),underlying=UNDERLYING,candles=rows),allow_nan=False))
         need(read_session(target/(str(d)+'.json'),d)==rows,'STAGED_EVIDENCE_PARITY_FAILED')
+    if provider_raw is not None:
+        (out/'UPSTOX-2026-12-24-response.json').write_bytes(provider_raw)
     (out/'RECOVERY-MANIFEST.json').write_text(json.dumps(manifest,indent=2,allow_nan=False))
     print('ALL_38_SESSIONS_AND_WARMUP_READY',len(days),'input_days',digest(manifest),flush=True)
 
