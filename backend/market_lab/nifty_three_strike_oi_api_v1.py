@@ -15,12 +15,21 @@ def history(request):
     return getattr(request.app.state, "nifty_three_strike_history", History())
 
 
+def shadow_view(view):
+    from .nifty_oi_row_f_shadow_v1 import read_state
+    state=read_state(view["date"])
+    if state and all(k in state for k in ("session","positions","trades","decisions","observation_only")):
+        view["row_f_shadow"]={k:state[k] for k in ("session","positions","trades","decisions","observation_only")}
+    return view
+
+
 @router.get("/api/nifty-three-strike-oi/data")
 def data(request: Request, session_date: str | None = None):
     try:
         if session_date is not None:
-            return history(request).replay(session_date)
-        return history(request).data(engine=request.app.state.engine)
+            view=history(request).replay(session_date)
+            return shadow_view(view)
+        return shadow_view(history(request).data(engine=request.app.state.engine))
     except ValueError:
         if session_date is not None:
             raise HTTPException(422, "Invalid previous IST session date") from None
@@ -63,4 +72,18 @@ def backtest_ledger():
     path = ROOT / "data/live-observation/nifty-three-strike-oi/backtest_trade_ledger_v2.json"
     if not path.is_file():
         raise HTTPException(404, "Backtest ledger not generated yet")
-    return json.loads(path.read_text())
+    import hashlib
+    raw = path.read_bytes()
+    result = json.loads(raw)
+    artifact = path.with_name("row_f_qualified_v1.json")
+    if artifact.is_file() and not artifact.is_symlink():
+        try:
+            f = json.loads(artifact.read_text())
+            if (f.get("model") == "NIFTY_ROW_F_QUALIFIED_V1"
+                    and f.get("reference_sha256") == hashlib.sha256(raw).hexdigest()
+                    and f.get("sessions_count") == result.get("sessions_count")):
+                result["variant_summaries"] += f["variant_summaries"]
+                result["trades_by_variant"].update(f["trades_by_variant"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return result
