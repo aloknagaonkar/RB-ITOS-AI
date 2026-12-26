@@ -1,0 +1,19 @@
+{
+  "deploy_hilega_e08_candle_audit_link_v1.py": "9095c53dbf28cc03461c1efb1c56486a06b1cc2cbe14021e97d6a28660eea871",
+  "deploy_hilega_e08_cb276e6_v3.py": "88769812fb07baf8d46ef5e2499f28dcba36522a62ffbb4e85258a500d54e6b1",
+  "deploy_hilega_e08_combined_decision_ui_v1.py": "a8ff0e14240b2e9f73b78cacec523d5954ae0b2b8243a067de2106f361605f3c",
+  "deploy_hilega_e08_deferred_live_managed_v7.py": "996f02ac0ae61f5b29c532630ad90610f889677a9df39825ebeafe28e7d79749",
+  "deploy_hilega_e08_historical_replay_busy_ui_v1.py": "0ac0a9e38cada3071434bfe39ec913161386a163ae9ac19c77c9fed7011e6c9c",
+  "deploy_hilega_e08_historical_replay_v2.py": "51e60fbb19ddf8cd94480886befed74996d1d738d56e50b11a9731d4b263386a",
+  "deploy_hilega_e08_independent_spot_capture_v1.py": "806aae91808bc87cc8dcb5e462f9594b3a30d29fc09a0edba1b41a00f81b95a4",
+  "deploy_hilega_e08_single_strategy_immediate_v3.py": "d69db3e999674b1c6b68cdcccb88c4fb493cc885938160e4fd09b413a7b40259",
+  "deploy_hilega_e08_trade_audit_v1.py": "0741e3feb8b8bcc9aae114f00294dbfda42d5c0fd88e9ca578471324f39036f9",
+  "deploy_hilega_heartbeat_ef670ce4.py": "ba0847c6d53ec5c8e3c5dfd4e8cf3ee3aebacf0f712602187167f486610cb4d9",
+  "deploy_hilega_live_shadow_20_20_v1.py": "f7f1cbf6113eb5df7f38e9ab8255780c5b1f6e45a8d9ee130a34ade31063aa31",
+  "deploy_hilega_readiness_warmup_v1.py": "dc87cf2985967e5f9c1d99920312af9af477defb06088d96fa268b8a2ab8a94b",
+  "qualify_hilega_e08_candle_audit_link_v1.py": "431e20c48a0af5a22807143e062ba64aa1f052058523f36d3d53bdcbbe499610",
+  "qualify_hilega_e08_independent_combined_v1.py": "b24b3bef6c2cffdeeb033ca3230d3fbd1dc00e84c4f4fec59eeb85bbf2e0606d",
+  "qualify_hilega_e08_single_strategy_v3.py": "aac120dc2bb95cdf533fafca91aa8d14676515d55b849d3007a6ae7ca2bc0b7e",
+  "recover_hilega_premarket_20261218_v2.py": "1439bfc74b8e30123e866789da0b38bf92a04ddfde4bc7131dd599aa17cdb1d8",
+  "repair_hilega_dec17_replay_cache_v1.py": "8da50da5c8b1846e8698d0a705ceaf25a1dd91b8abdf14dc3a8b161b0a803320"
+}
