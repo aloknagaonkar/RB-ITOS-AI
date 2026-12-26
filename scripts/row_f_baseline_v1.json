@@ -1,0 +1,8 @@
+{
+  "backend/market_lab/nifty_three_strike_oi_api_v1.py": "30b7e6d9b1c2c7288e4553988226b8cdf79813036d7f0e09198e4688fc39ad62",
+  "backend/market_lab/nifty_three_strike_oi_service_v1.py": "4ff57e923a8b0926609ddafbe9fe228f0c0f406fd640222acba1d2908ad9c032",
+  "backend/market_lab/nifty_three_strike_oi_worker_v1.py": "c561161596eb320634cc4201aa752d343ca5454fe15884a9a8bf29b898bbec75",
+  "frontend/src/NiftyThreeStrikeOi.tsx": "09feabd50c273ddcbb7f755f05ed4fec6613335c592a37625ca327aef37c536f",
+  "frontend/src/niftyThreeStrikeOi.css": "6a520b51a8c36a0075038e6a5ba2f16f15e8a6431167231605a9369c2b6a6c2c",
+  "scripts/generate_nifty_three_strike_backtest_ledger_v2.py": "9ed6d3dc688c49536ed4076180e429fbcd84757ecb6a680a1dd3db959e162f9f"
+}
