@@ -1,4 +1,4 @@
-import sys
+import importlib.util
 from pathlib import Path
 from datetime import datetime
 import sqlite3
@@ -7,8 +7,14 @@ import unittest
 import tempfile
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
-from market_lab import trade_monitor_v1 as m
+# Load the exact staged candidate even if the VM virtualenv has an editable
+# market_lab installation pointing to the running application's source tree.
+candidate=Path(__file__).resolve().parents[1]/"backend/market_lab/trade_monitor_v1.py"
+spec=importlib.util.spec_from_file_location("staged_trade_monitor_v1",candidate)
+assert spec is not None and spec.loader is not None
+m=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+assert Path(m.__file__).resolve()==candidate.resolve()
 
 DAY="2026-12-28"
 NOW=datetime.fromisoformat(DAY+"T10:05:00+05:30")
