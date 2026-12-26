@@ -1,3 +1,4 @@
+import UnifiedTradeMonitor from './UnifiedTradeMonitor'
 import {startE08Polling} from './hilegaE08Polling'
 import { useEffect, useRef, useState } from 'react'
 import { fmt } from './hilegaPcrContext'
@@ -369,6 +370,7 @@ export default function NiftyThreeStrikeOi() {
     <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s}/><Walls rows={s?.resistance??[]} support={false}/></div>
     <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status}/>
     <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
+    <UnifiedTradeMonitor endpoint="/api/nifty-three-strike-oi/trades"/>
     <div className="oi-analysis-grid">
       <section className="panel oi-card">
         <div className="oi-kpis"><div><small>NIFTY 50 Spot</small><strong>{fmt(s?.spot)}</strong></div><div><small>PCR (±500)</small><strong>{fmt(s?.pcr)}</strong></div><div><small>Net 3-Strike Diff</small><strong className={signClass(s?.difference)}>{lakhs(s?.difference)}</strong></div></div>
