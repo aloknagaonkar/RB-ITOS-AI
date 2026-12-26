@@ -124,6 +124,45 @@ def case_bounded_mfe_catchup(tmp_path):
     assert not first["mfe_complete"] and second["mfe_complete"] and second["peak_mfe_pts"]==100
 
 
+def case_mounted_aliases(tmp_path):
+    """Mount only the candidate NIFTY router, as on the existing VM.
+    Isolate the router import from editable installed market_lab packages.
+    Stub only the pre-existing history-service dependency, not the new routes.
+    """
+    import sys
+    import types
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    name="_trade_monitor_route_test"
+    package=types.ModuleType(name)
+    package.__path__=[str(candidate.parent)]
+    service=types.ModuleType(name+".nifty_three_strike_oi_service_v1")
+    service.ROOT=tmp_path
+    service.History=type("History",(),{})
+    with patch.dict(sys.modules,{name:package,service.__name__:service,name+".trade_monitor_v1":m}):
+        router_path=candidate.with_name("nifty_three_strike_oi_api_v1.py")
+        route_spec=importlib.util.spec_from_file_location(name+".nifty_three_strike_oi_api_v1",router_path)
+        assert route_spec is not None and route_spec.loader is not None
+        router=importlib.util.module_from_spec(route_spec)
+        sys.modules[router.__name__]=router
+        route_spec.loader.exec_module(router)
+        app=FastAPI()
+        app.include_router(router.router)
+        with TestClient(app) as client:
+            paths=("/api/nifty-three-strike-oi/trades","/api/live-shadow/hilega-rsi-two-route/trades")
+            versions=[]
+            for path in paths:
+                response=client.get(path,params={"session_date":"2026-01-01"})
+                assert response.status_code==200,response.text
+                body=response.json()
+                assert body["observation_only"] is True and body["execution_enabled"] is False
+                assert body["session_date"]=="2026-01-01"
+                assert body["active_trades"]==[] and body["completed_trades"]==[]
+                assert client.get(path,params={"session_date":"9999-12-31"}).status_code==422
+                versions.append(body)
+            assert versions[0]==versions[1]
+
+
 class TradeMonitorTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
@@ -137,5 +176,6 @@ class TradeMonitorTests(unittest.TestCase):
     def test_ws_cache(self):case_ws_existing_subscription_exact_contract(self.path)
     def test_bad_date(self):case_invalid_date(self.path)
     def test_mfe(self):case_bounded_mfe_catchup(self.path)
+    def test_mounted_aliases(self):case_mounted_aliases(self.path)
 
 if __name__=="__main__":unittest.main()
