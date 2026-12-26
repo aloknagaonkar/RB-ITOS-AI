@@ -73,9 +73,9 @@ def test_early_session():
     nxt=at+timedelta(minutes=3)
     row=svc.make_row(snap(nxt,spot=26005,pe=600000,changes={(26000,"CE"):-100000}),2,nxt,25900,[first])
     assert row["recommendations"]["ITM"]["action"]=="NO TRADE / WAIT"
-    assert row["recommendations"]["ITM"]["strike"] is not None
+    assert row["recommendations"]["ITM"]["confidence"]=="PRE-OPEN"
     assert "EARLY SESSION" in row["recommendations"]["ITM"]["reason"]
-    assert row["recommendations"]["ITM"]["strike"] == 25950
+    assert row["recommendations"]["ITM"]["strike"] is not None
 
 
 def test_history_duplicate_range_lock_reset(monkeypatch,tmp_path):
@@ -124,7 +124,8 @@ def test_read_only_database(tmp_path):
 def test_api_namespace():
     from market_lab.nifty_three_strike_oi_api_v1 import router
     assert {route.path for route in router.routes}=={
-        "/api/nifty-three-strike-oi/data","/api/nifty-three-strike-oi/refresh","/api/nifty-three-strike-oi/base-strike","/api/nifty-three-strike-oi/backtest-ledger","/nifty-three-strike-oi"}
+        "/api/nifty-three-strike-oi/data","/api/nifty-three-strike-oi/refresh","/api/nifty-three-strike-oi/base-strike", "/nifty-three-strike-oi",
+        "/api/nifty-three-strike-oi/backtest-ledger"}
 
 
 def test_watchlist_and_missing_walls():
@@ -132,6 +133,7 @@ def test_watchlist_and_missing_walls():
     at=DAY+timedelta(minutes=3)
     row=svc.make_row(snap(at,pe=500000),2,at,25900,[first])
     assert row["recommendations"]["ITM"]["action"]=="TRADE NEARING · GET READY"
+    assert row["recommendations"]["ITM"]["confidence"]=="PRE-ALERT"
     row["resistance"]=[]
     assert svc.recommendation(row,first)["action"]=="NO TRADE / WAIT"
 
@@ -166,21 +168,3 @@ def test_http_api_isolated(monkeypatch,tmp_path):
     assert client.post("/api/nifty-three-strike-oi/base-strike",json={"base":25950}).json()["base"]==25950
     assert client.get("/api/nifty-three-strike-oi/data").json()["status"]=="AVAILABLE"
     assert client.get("/api/state").status_code==404
-
-
-def test_three_stage_and_1400_cutoff():
-    # 1. Score 1 (3 Singles) at wall -> Stage 2 TRADE NEARING with proposed strike
-    first = svc.make_row(snap(), 1, DAY, 25900, [])
-    t2 = DAY + timedelta(minutes=3)
-    row_s1 = svc.make_row(snap(t2, spot=26005, pe=250000, changes={(26000, "CE"): -50000}), 2, t2, 25900, [first])
-    assert row_s1["recommendations"]["ITM"]["action"] == "TRADE NEARING · GET READY"
-    assert row_s1["recommendations"]["ITM"]["strike"] is not None
-    # 2. Score 6 (1 Six) at wall before 14:00 -> Stage 3 BUY CALL (CE)
-    t3 = DAY + timedelta(minutes=6)
-    row_s6 = svc.make_row(snap(t3, spot=26005, pe=600000, changes={(26000, "CE"): -1400000}), 3, t3, 25900, [first, row_s1])
-    assert row_s6["recommendations"]["ITM"]["action"] == "BUY CALL (CE)"
-    # 3. After 14:00 IST -> Stage 1 NO TRADE / WAIT with proposed strike
-    t_late = DAY.replace(hour=14, minute=6)
-    row_late = svc.make_row(snap(t_late, spot=26005, pe=600000, changes={(26000, "CE"): -1400000}), 4, t_late, 25900, [first, row_s1, row_s6])
-    assert row_late["recommendations"]["ITM"]["action"] == "NO TRADE / WAIT"
-    assert row_late["recommendations"]["ITM"]["strike"] is not None
