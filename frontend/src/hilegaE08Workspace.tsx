@@ -1,6 +1,7 @@
 import {Fragment,useEffect,useState} from 'react'
 import E08TradeAudit from './hilegaE08TradeAudit'
 import type {CombinedStatusPoll} from './hilegaCombinedDecisionAudit'
+import {startE08Polling} from './hilegaE08Polling'
 const ROOT='/api/live-shadow/hilega-rsi-two-route/e08'
 type Json=Record<string,unknown>
 const show=(v:unknown)=>v===null||v===undefined?'—':String(v)
@@ -42,19 +43,15 @@ function NativeMatchedShadow(){
   const [data,setData]=useState<Json|null>(null)
   const [err,setErr]=useState('')
   useEffect(()=>{
-    let stopped=false,timer:ReturnType<typeof setTimeout>|undefined
-    const controller=new AbortController()
-    const poll=async()=>{
+    return startE08Polling(async (signal,canPublish)=>{
       try{
-        const r=await fetch(ROOT+'/native-shadow/status',{signal:controller.signal})
+        const r=await fetch(ROOT+'/native-shadow/status',{signal,cache:'no-store'})
         if(!r.ok)throw Error('Native shadow status '+r.status)
         const x=await r.json()
-        if(!stopped){setData(x);setErr('')}
-      }catch(e){if(!stopped){setData(null);setErr(String(e))}}
-      finally{if(!stopped)timer=setTimeout(poll,3000)}
-    }
-    void poll()
-    return()=>{stopped=true;controller.abort();if(timer)clearTimeout(timer)}
+        if(canPublish()&&!signal.aborted){setData(x);setErr('')}
+        return x
+      }catch(e){if(canPublish()){setData(null);setErr(String(e))}}
+    },5000)
   },[])
   const rows=(Array.isArray(data?.positions)?data.positions:[]) as Json[]
   return <section>
@@ -78,15 +75,15 @@ export default function HilegaE08Workspace({replay=false,combinedStatus}:{replay
   const [busy,setBusy]=useState(false)
   useEffect(()=>{
     if(replay)return
-    let stopped=false,timer:ReturnType<typeof setTimeout>|undefined
-    const controller=new AbortController()
-    const poll=async()=>{
-      try{const r=await fetch(ROOT+'/status',{signal:controller.signal});if(!r.ok)throw Error('Status '+r.status);const x=await r.json();if(!stopped){setData(x);setErr('')}}
-      catch(e){if(!stopped)setErr(String(e))}
-      finally{if(!stopped)timer=setTimeout(poll,3000)}
-    }
-    void poll()
-    return()=>{stopped=true;controller.abort();if(timer)clearTimeout(timer)}
+    return startE08Polling(async (signal,canPublish)=>{
+      try{
+        const r=await fetch(ROOT+'/status',{signal,cache:'no-store'})
+        if(!r.ok)throw Error('Status '+r.status)
+        const x=await r.json()
+        if(canPublish()&&!signal.aborted){setData(x);setErr('')}
+        return x
+      }catch(e){if(canPublish())setErr(String(e))}
+    },5000)
   },[replay])
   const run=async()=>{
     setBusy(true);setErr('');setData(null)
@@ -107,3 +104,4 @@ export default function HilegaE08Workspace({replay=false,combinedStatus}:{replay
     {!replay&&<NativeMatchedShadow/>}
   </section></>
 }
+
