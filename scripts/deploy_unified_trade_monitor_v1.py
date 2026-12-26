@@ -21,7 +21,6 @@ ROUTES=("/api/health","/api/config-schema","/api/state?history_limit=1",
 NEW_ROUTES=("/api/nifty-three-strike-oi/trades","/api/live-shadow/hilega-rsi-two-route/trades")
 PINS = {
     "backend/market_lab/nifty_three_strike_oi_api_v1.py": "3768b6a579460f88688cde0a9cc126e03d072fcd79b8897095174b82ec523ca5",
-    "backend/market_lab/hilega_rsi_two_route_v1/api.py": "137487ced88d00bc2eafcfef8a120dbade6137db334e28969cf55838eab42826",
     "frontend/src/NiftyThreeStrikeOi.tsx": "69fe77f9e4a80b573dbc184f8b102c773871db50bd80f477b374980ba536b909",
     "frontend/src/hilegaMilegaShadow.tsx": "332320012a75e00620d699cec1d48f330562308846b76148f2f85e8bda3c473e",
     "backend/market_lab/trade_monitor_v1.py": None,
@@ -29,8 +28,7 @@ PINS = {
     "frontend/src/unifiedTradeMonitor.css": None
 }
 CANDIDATE = {
-    "backend/market_lab/nifty_three_strike_oi_api_v1.py": "7d70d1a567bd59642487abba5563f6bef38c407e7031bc7362149238272ad86f",
-    "backend/market_lab/hilega_rsi_two_route_v1/api.py": "4651cd8dcdb31e892b86312516b46d17f026fae185a0c0e62d6779b2147d7d10",
+    "backend/market_lab/nifty_three_strike_oi_api_v1.py": "e29f61ea7c4aa16ce1b4ac9660a22f5c5e33eb53471d02dcc5b136852d10ebdc",
     "frontend/src/NiftyThreeStrikeOi.tsx": "daceff5374d00f6b38802fd9ab8d21bd60c4fe00e76da84f4280c80a4e88a8c1",
     "frontend/src/hilegaMilegaShadow.tsx": "79d48093d14f037ab23e42304964765c69020992ee82c5d1c2607e2684011c1a",
     "backend/market_lab/trade_monitor_v1.py": "21318e97410549d9c756970fc7571b590c13184132369e7d3bfc19a0cedd8802",
@@ -93,6 +91,7 @@ def atomic(src,dst):
     finally:Path(tmp).unlink(missing_ok=True)
 
 def pins(repo,package):
+    need(sha(repo/"backend/market_lab/hilega_rsi_two_route_v1/api.py")=="137487ced88d00bc2eafcfef8a120dbade6137db334e28969cf55838eab42826","HILEGA_API_BASELINE_CHANGED")
     for rel,before in PINS.items():
         p=repo/rel
         if before is None:need(not p.exists() and not p.is_symlink(),"NEW_FILE_EXISTS:"+rel)
@@ -146,6 +145,7 @@ def main():
             atomic(dist/"index.html",live_dist/"index.html")
             smoke(repo,True)
             need(protected()==before,"PROTECTED_SERVICE_CHANGED")
+            need(sha(repo/"backend/market_lab/hilega_rsi_two_route_v1/api.py")=="137487ced88d00bc2eafcfef8a120dbade6137db334e28969cf55838eab42826","HILEGA_API_CHANGED")
             for rel,h in CANDIDATE.items():need(sha(repo/rel)==h,"POST_HASH_MISMATCH:"+rel)
         except BaseException:
             for rel,h in PINS.items():
