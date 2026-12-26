@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +104,14 @@ class _ReplayState:
         self.key=key
         self.reader=VerifiedAuditReaderV22()
         self.rows=[]
+        self.checkpoint=None
+        self.output_fingerprint=None
+
+
+def _output_fingerprint(rows):
+    # Canonical serialization also detects type changes such as 1 vs true.
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':'),
+                                     ensure_ascii=False).encode()).hexdigest()
 
 
 def _sync_output(path):
@@ -226,33 +235,55 @@ class HilegaSandboxEventBridgeV1:
                 raise BridgeError(f"source audit integrity failed: {exc}") from None
             try:
                 tail=[_projection(row) for row in batch.records]
-                records=state.rows+tail
+                new_rows=state.rows+tail
                 with self.store.lock:
-                    result=self._replay(records)
+                    existing=self.store.rows()
+                    # The output is small relative to the source. Compare its
+                    # actual decoded contents, not timestamps alone. An
+                    # external edit or a partial prior write forces old replay.
+                    incremental=(state.checkpoint is not None
+                                 and not state.checkpoint["unresolved_reset"]
+                                 and _output_fingerprint(existing)==state.output_fingerprint)
+                    if incremental:
+                        context=deepcopy(state.checkpoint)
+                        records=tail
+                    else:
+                        context=self._new_checkpoint()
+                        records=new_rows
+                    result=self._replay_segment(records,existing,context)
+                    fingerprint=_output_fingerprint(existing)
                     _sync_output(self.config.output)
                     state.reader.commit(batch)
-                    state.rows=records
+                    state.rows=new_rows
+                    state.checkpoint=context
+                    state.output_fingerprint=fingerprint
                 return result
             except BaseException:
                 state.reader.discard(batch)
                 raise
 
+    @staticmethod
+    def _new_checkpoint():
+        return dict(active_by_strategy={},last_strategy=None,
+                    source_rows=0,event_count=0,unresolved_reset=False)
+
     def _replay(self, records):
-        existing = self.store.rows()
+        # Retain the full-replay entry point for existing offline callers.
+        return self._replay_segment(records,self.store.rows(),self._new_checkpoint())
+
+    def _replay_segment(self, records, existing, context):
         existing_ids = {row["intent_id"] for row in existing}
-        # Reconstruct at each source position, never apply an old reset to
-        # the final state of a newer journal entry. Existing blocked rows
-        # remain immutable and cannot turn into executable intents.
         existing_by_id = {r['intent_id']: r for r in existing}
-        active_by_strategy = {}
-        active = {}
+        active_by_strategy = context["active_by_strategy"]
+        active = active_by_strategy.get(context["last_strategy"], {})
         written = 0
-        ignored = 0
+        ignored = context["event_count"]
         blocked = 0
 
         for record in records:
             record_strategy = (record.get("payload") or {}).get("strategy_id") or "HILEGA_DIRECTIONAL_SHADOW_V1"
             active = active_by_strategy.setdefault(record_strategy, {})
+            context["last_strategy"] = record_strategy
             if record.get("stage") == "DIRECTIONAL_MANUAL_EXIT_RESET":
                 reset_id = hashlib.sha256(f"{record['record_hash']}|MANUAL_RESET".encode()).hexdigest()
                 if reset_id in existing_ids:
@@ -264,6 +295,10 @@ class HilegaSandboxEventBridgeV1:
                     continue
                 request = self._verified_manual_reset(record, active)
                 if request is None:
+                    # A reset with late external evidence can become valid
+                    # on a subsequent poll. Preserve the original full-replay
+                    # semantics until all historic reset decisions stabilize.
+                    context["unresolved_reset"]=True
                     continue
                 row = {
                     "model": MODEL, "intent_id": reset_id, "event_type": "RESET",
@@ -278,6 +313,8 @@ class HilegaSandboxEventBridgeV1:
                     "live_order_sent": False, "observation_only": True,
                 }
                 self.store.append(row)
+                existing.append(row)
+                existing_by_id[reset_id]=row
                 existing_ids.add(reset_id)
                 for side in list(active):
                     if active[side]["trade_id"] in set(request.get("trade_ids") or []):
@@ -291,6 +328,7 @@ class HilegaSandboxEventBridgeV1:
                 raise BridgeError(f"ambiguous accepted execution events: {names}")
             # Causal ordering within one record: SELL intent before BUY intent.
             for name in sorted(names, key=lambda n: 0 if n in EXIT_EVENTS else 1):
+                context["event_count"]+=1
                 intent_id = hashlib.sha256(
                     f"{record['record_hash']}|{name}".encode()
                 ).hexdigest()
@@ -357,15 +395,17 @@ class HilegaSandboxEventBridgeV1:
                 self.store.append(row)
                 existing.append(row)
                 existing_ids.add(intent_id)
+                existing_by_id[intent_id]=row
                 written += 1
                 if decision == "WOULD_SUBMIT" and event_type == "ENTRY":
                     active[direction] = row
                 elif decision == "WOULD_SUBMIT" and event_type == "EXIT":
                     active.pop(direction, None)
 
+        context["source_rows"]+=len(records)
         return {
             "model": MODEL,
-            "source_rows": len(records),
+            "source_rows": context["source_rows"],
             "written": written,
             "idempotent_ignored": ignored,
             "blocked": blocked,

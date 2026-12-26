@@ -22,6 +22,7 @@ from dotenv import dotenv_values
 from filelock import FileLock
 from observer import Config, Evaluator, Store, MODEL, POLICY, dumps, fingerprint, stamp
 from active_marks import display_keys, publish as publish_active_marks
+from reconnect_policy_v1 import ReconnectPolicy
 
 IST = ZoneInfo('Asia/Kolkata')
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,6 +155,10 @@ class Publisher:
         self.drops = 0
         self.streamer = None
         self.connected = False
+        self.reconnect = ReconnectPolicy(time.monotonic)
+        self.stream_lock = threading.RLock()
+        self.tap_refresh_at = 0.0
+        self.tap_activated_at = None
         self.subscribed = set()
         self.catalog = []
         self.catalog_at = 0
@@ -170,16 +175,7 @@ class Publisher:
         self.independent_feed_tap = None
         self.independent_feed_error = None
         self.independent_stream_epoch = 0
-        # Capture-only, optional IPC; never alter subscription or routing.
-        try:
-            tap_marker = ROOT/'config/hilega-e08-independent-feed.enabled'
-            if tap_marker.is_file():
-                from e08_independent_feed_tap import FeedTap, marker_session
-                tap_session = marker_session(tap_marker.read_bytes(), now())
-                if tap_session is not None:
-                    self.independent_feed_tap = FeedTap(session=tap_session)
-        except Exception as exc:
-            self.independent_feed_error = type(exc).__name__
+        self.refresh_independent_tap(force=True)
         # Separate flag, separate ledger: this path never changes native
         # routing, strike observations, option lifecycles or broker intents.
         if (ROOT/'config/hilega-e08-native-shadow.enabled').is_file():
@@ -273,46 +269,119 @@ class Publisher:
             del self.state['deliveries'][eid]
             self.save()
 
-    def start_stream(self):
+    def refresh_independent_tap(self, force=False):
+        # Re-read only the capture marker, not strategy settings.
+        t = time.monotonic()
+        if not force and t < self.tap_refresh_at:
+            return
+        self.tap_refresh_at = t + 2
+        try:
+            from e08_independent_feed_tap import FeedTap, marker_session
+            marker = ROOT/'config/hilega-e08-independent-feed.enabled'
+            session = marker_session(marker.read_bytes(), now()) if marker.is_file() else None
+            old = self.independent_feed_tap
+            if old is not None and old.session == session and not old.closed:
+                return
+            if old is not None:
+                self.independent_feed_tap = None
+                old.close()
+            if session is not None:
+                self.tap_activated_at = now()
+                self.independent_feed_tap = FeedTap(session=session)
+            self.independent_feed_error = None
+        except Exception as exc:
+            self.independent_feed_error = type(exc).__name__
+            # A malformed marker must never continue capture under a wrong day.
+            old, self.independent_feed_tap = self.independent_feed_tap, None
+            if old is not None:
+                try: old.close()
+                except Exception: pass
+
+    def start_stream(self, generation):
         import upstox_client
         env = dotenv_values(ROOT/'.env')
-        token = os.getenv('UPSTOX_ACCESS_TOKEN') or env.get('UPSTOX_ACCESS_TOKEN')
+        token = env.get('UPSTOX_ACCESS_TOKEN') or os.getenv('UPSTOX_ACCESS_TOKEN')
+        if token:
+            os.environ['UPSTOX_ACCESS_TOKEN'] = token
         if not token:
             raise ValueError('UPSTOX_ANALYTICS_TOKEN_MISSING')
-        # This client is used only for read-only contract lookup.
+        if hasattr(self,'rest'):
+            self.rest.close()
         self.rest = httpx.Client(base_url='https://api.upstox.com',
                                  headers={'Authorization': 'Bearer '+token}, timeout=15)
         cfg = upstox_client.Configuration()
         cfg.access_token = token
         self.streamer = upstox_client.MarketDataStreamerV3(upstox_client.ApiClient(cfg), [], 'full')
         def message(value):
+            with self.stream_lock:
+                if not self.reconnect.accepts(generation):
+                    return
+                epoch = self.independent_stream_epoch
             try:
-                # Record actual callback receipt; keep the existing cache
-                # timestamps unchanged and carry this only to the new ledger.
-                if self.independent_feed_tap is not None:
-                    item = (value, now(), self.independent_stream_epoch)
-                else:
-                    item = (value, now()) if self.native_e08 is not None else value
-                self.messages.put_nowait(item)
+                self.messages.put_nowait((value, now(), epoch))
             except queue.Full:
                 self.drops += 1
         self.streamer.on('message', message)
-        self.streamer.on('open', lambda: self.stream_open())
-        self.streamer.on('close', lambda *args: self.stream_closed())
-        self.streamer.on('error', lambda *args: self.stream_closed())
-        self.streamer.auto_reconnect(True, 5, 20)
+        self.streamer.on('open', lambda: self.stream_open(generation))
+        self.streamer.on('close', lambda *args: self.stream_closed(generation))
+        self.streamer.on('error', lambda *args: self.stream_closed(generation))
+        # Exactly one retry owner; disable the SDK's independent retry loop.
+        self.streamer.auto_reconnect(False)
         self.streamer.connect()
 
-    def stream_open(self):
-        self.independent_stream_epoch += 1
-        self.connected = True
-        self.subscribed = set()
+    def stream_open(self, generation):
+        with self.stream_lock:
+            if not self.reconnect.opened(generation):
+                return
+            self.independent_stream_epoch += 1
+            self.connected = True
+            self.subscribed = set()
 
-    def stream_closed(self):
-        self.connected = False
-        self.independent_stream_epoch += 1
-        self.e08_disconnect.set()
-        # Tick data remains timestamped and expires; no synthetic heartbeat marks.
+    def stream_closed(self, generation):
+        with self.stream_lock:
+            if not self.reconnect.failed(generation):
+                return
+            self.connected = False
+            self.independent_stream_epoch += 1
+            self.e08_disconnect.set()
+            # Existing E08 disconnect handlers remain authoritative.
+
+    def retire_stream(self):
+        old = self.streamer
+        if old is None:
+            return True
+        feeder = getattr(old, 'feeder', None)
+        if feeder is not None:
+            ws = getattr(feeder, 'ws', None)
+            if ws is not None and (getattr(ws, 'sock', None) is not None
+                                   or getattr(ws, 'keep_running', False)):
+                try:
+                    old.disconnect()
+                except Exception:
+                    pass
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+        self.streamer = None
+        self.cache.clear()
+        return True
+
+    def maintain_stream(self):
+        if self.missing:
+            return
+        with self.stream_lock:
+            if self.reconnect.timed_out(now(), spot_expected=UNDERLYING in self.subscribed):
+                self.stream_closed(self.reconnect.generation)
+            due = self.reconnect.due()
+        if not due or not self.retire_stream():
+            return
+        with self.stream_lock:
+            generation = self.reconnect.begin()
+        try:
+            self.start_stream(generation)
+        except Exception:
+            self.stream_closed(generation)
 
     def drain(self):
         if self.independent_feed_tap is not None:
@@ -336,6 +405,8 @@ class Publisher:
                 raw, receipt, message_epoch = raw
             elif isinstance(raw, tuple) and len(raw) == 2:
                 raw, receipt = raw
+            if message_epoch is not None and message_epoch != self.independent_stream_epoch:
+                continue
             message = json.loads(raw) if isinstance(raw, str) else raw
             if not isinstance(message, dict) or message.get('currentTs') is None:
                 continue
@@ -346,7 +417,18 @@ class Publisher:
                 continue
             for key, feed in (message.get('feeds') or {}).items():
                 if key == UNDERLYING:
-                    if self.independent_feed_tap is not None:
+                    # A repeated stale LTP must not keep the watchdog alive.
+                    ltpc = feed.get('ltpc') or (feed.get('fullFeed') or {}).get('indexFF', {}).get('ltpc') or {}
+                    try:
+                        exchange = datetime.fromtimestamp(float(ltpc['ltt'])/1000, timezone.utc)
+                        fresh = 0 <= (now()-exchange).total_seconds() <= 5
+                    except (ValueError, TypeError, KeyError, OverflowError, OSError):
+                        fresh = False
+                    with self.stream_lock:
+                        if fresh and self.connected and message_epoch == self.independent_stream_epoch:
+                            self.reconnect.fresh_spot(self.reconnect.generation)
+                    if (self.independent_feed_tap is not None and receipt is not None
+                            and receipt >= self.tap_activated_at):
                         self.independent_tap_call('spot',feed,receipt,now(),message_epoch,
                             self.independent_stream_epoch,self.connected,self.drops)
                     self.e08_call('tick',feed,now())
@@ -368,7 +450,9 @@ class Publisher:
         for (raw,) in self.store.db.execute('SELECT frame FROM state WHERE is_open=1'):
             keys.update(r['instrument_key'] for r in json.loads(raw)['top5'])
         keys.update(display_keys(self))
-        if self.e08 is not None or (self.native_e08 is not None and not self.native_e08_failed): keys.add(UNDERLYING)
+        if (self.independent_feed_tap is not None or self.e08 is not None
+                or (self.native_e08 is not None and not self.native_e08_failed)):
+            keys.add(UNDERLYING)
         additions = keys-self.subscribed
         removed = self.subscribed-keys
         if additions:
@@ -511,10 +595,10 @@ class Publisher:
             signal.signal(sig, lambda *_: setattr(self,'stopping',True))
         self.flush_deliveries()
         try:
-            if not self.missing:
-                self.start_stream()
             while not self.stopping:
                 try:
+                    self.refresh_independent_tap()
+                    self.maintain_stream()
                     self.drain()
                     publish_active_marks(self)
                     self.read_audit()
@@ -536,7 +620,8 @@ class Publisher:
                 time.sleep(1)
         finally:
             if self.streamer:
-                self.streamer.disconnect()
+                try: self.streamer.disconnect()
+                except Exception: pass
             if hasattr(self,'rest'):
                 self.rest.close()
             self.save()

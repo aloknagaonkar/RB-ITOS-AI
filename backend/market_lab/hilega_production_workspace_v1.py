@@ -101,12 +101,14 @@ class Command(BaseModel):
 
 _preview_verification_lock = Lock()
 _preview_verification = None
+_preview_reader = None
+_preview_reader_path = None
 
 
 def _manual_preview_chain_verified(path):
-    from .hilega_verified_audit_snapshot_v1 import verified_snapshot
+    from .hilega_verified_audit_reader_v2_2 import VerifiedAuditReaderV22
 
-    global _preview_verification
+    global _preview_verification, _preview_reader, _preview_reader_path
     with _preview_verification_lock:
         started = monotonic()
         if _preview_verification is not None:
@@ -114,7 +116,13 @@ def _manual_preview_chain_verified(path):
             if path == cached_path and started - cached_started < 15:
                 return verified
         try:
-            verified_snapshot(path)
+            if _preview_reader is None or _preview_reader_path != path:
+                _preview_reader = VerifiedAuditReaderV22()
+                _preview_reader_path = path
+            # The preview only needs a verified/not-verified answer. Keep the
+            # cursor but never retain the decoded historical records.
+            batch = _preview_reader.scan(path, collect=False)
+            _preview_reader.commit(batch)
             verified = True
         except (OSError, ValueError):
             verified = False
