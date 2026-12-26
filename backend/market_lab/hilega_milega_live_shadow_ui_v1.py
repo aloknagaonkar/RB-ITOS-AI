@@ -45,7 +45,8 @@ def _recent_session_rows(rows: list[dict[str, Any]], keep: int = 2) -> list[dict
 
 
 def _rows() -> list[dict[str, Any]]:
-    return _recent_session_rows(_all_rows(), keep=2)
+    from .hilega_ui_journal_cache_v1 import entry
+    return entry(STEP_AUDIT_PATH).read_recent(keep=2)
 
 
 @router.get("/status")

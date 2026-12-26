@@ -122,7 +122,8 @@ def _action_from_directional(payload: dict[str, Any]) -> str:
 
 def _base_live_rows_legacy(session_date: str) -> dict[str, dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
-    for record in _read_audit(LIVE_BULLISH_AUDIT):
+    from .hilega_ui_journal_cache_v1 import read_selected
+    for record in read_selected(LIVE_BULLISH_AUDIT,day=session_date,field="candle",stages={"UNDERLYING_5M_BUILD","INDICATOR_CALCULATION","STRATEGY_DECISION_RESULT","STRATEGY_TRANSITION"}):
         ts = _timestamp(record)
         if not ts or _iso_session(ts) != session_date:
             continue
@@ -480,19 +481,8 @@ def _base_live_rows(
     )
 
 def _latest_live_session() -> str | None:
-    sessions: list[str] = []
-    for path in (LIVE_BULLISH_AUDIT, LIVE_DIRECTIONAL_AUDIT):
-        for record in _read_audit(path):
-            ts = _timestamp(record)
-            session = _iso_session(ts)
-            if session:
-                sessions.append(session)
-            payload = record.get("payload") or {}
-            for key in ("last_completed_bar", "cutoff_timestamp"):
-                session = _iso_session(payload.get(key))
-                if session:
-                    sessions.append(session)
-    return max(sessions) if sessions else None
+    from .hilega_ui_journal_cache_v1 import entry
+    return max((d for path in (LIVE_BULLISH_AUDIT,LIVE_DIRECTIONAL_AUDIT) if (d:=entry(path).latest_candle_session())),default=None)
 
 
 def _policy_display_records(records, day):
@@ -558,9 +548,12 @@ def build_live_directional_candles(session_date: str | None = None, *, audit_onl
     # Audit-only UI consumes recorded strategy decisions, not a fresh indicator replay.
     rows = {} if audit_only else _base_live_rows(day)
     directional_count = 0
-    manual_audit_records = _read_audit(LIVE_DIRECTIONAL_AUDIT)
+    from .hilega_ui_journal_cache_v1 import read_selected
+    manual_audit_records = read_selected(LIVE_DIRECTIONAL_AUDIT,day=day,field="any_dates",
+                                          stages={"DIRECTIONAL_DECISION","DIRECTIONAL_MANUAL_EXIT_RESET"})
     manual_audit_records, display_version, available_versions = _policy_display_records(manual_audit_records, day)
-    session_is_3m=any((r.get("payload") or {}).get("decision_interval_minutes")==3 and _iso_session((r.get("payload") or {}).get("decision_timestamp"))==day for r in manual_audit_records)
+    from .hilega_ui_journal_cache_v1 import entry
+    session_is_3m=entry(LIVE_DIRECTIONAL_AUDIT).has_three_minute(day,display_version)
     if session_is_3m:rows={}  # Never mix reconstructed 5m candles into recorded 3m decisions.
     if audit_only and not any(r.get('stage')=='DIRECTIONAL_DECISION' and _iso_session((r.get('payload') or {}).get('decision_timestamp') or (r.get('payload') or {}).get('bar_timestamp') or r.get('checkpoint'))==day for r in manual_audit_records):
         rows = _base_live_rows_legacy(day)

@@ -223,11 +223,11 @@ def _cutoff_operational(rows: list[dict[str, Any]], session_date: str | None) ->
     return {"present": bool(cutoff_rows), "status": status, "processed": status == "PROCESSED", "record": latest}
 
 
-def _operational_payload(rows: list[dict[str, Any]], *, fast: bool = False) -> dict[str, Any]:
-    process_start = {"present": EVIDENCE_ROOT.is_dir(), "session_date": None,
+def _operational_payload(rows: list[dict[str, Any]], *, fast: bool = False, process_start=None) -> dict[str, Any]:
+    process_start = process_start if process_start is not None else ( {"present": EVIDENCE_ROOT.is_dir(), "session_date": None,
                      "evidence_path": None, "evidence_chain_ok": None,
                      "evidence_chain_issue": "VERIFICATION_DEFERRED",
-                     "expiry": None, "expiry_source": None} if fast else _latest_process_start()
+                     "expiry": None, "expiry_source": None} if fast else _latest_process_start())
     worker_session = process_start.get("session_date")
     _, latest_state = _state_payload(rows)
     state_session = _record_session(latest_state) if latest_state else None
@@ -269,10 +269,15 @@ def _operational_payload(rows: list[dict[str, Any]], *, fast: bool = False) -> d
 
 @router.get("/status")
 def status(fast: bool = False):
-    rows = _rows()
+    from .hilega_ui_journal_cache_v1 import entry
+    today = datetime.now(IST).date().isoformat()
+    process_start = {"present": EVIDENCE_ROOT.is_dir(), "session_date": None,
+                     "evidence_path": None, "evidence_chain_ok": None,
+                     "evidence_chain_issue": "VERIFICATION_DEFERRED",
+                     "expiry": None, "expiry_source": None} if fast else _latest_process_start()
+    rows, counts = entry(STEP_AUDIT_PATH).status_bundle(today,process_start.get("session_date"))
     chain_ok, chain_issue = ((None, "VERIFICATION_DEFERRED") if fast else
                              _store().verify_chain() if STEP_AUDIT_PATH.exists() else (True, None))
-    today = datetime.now(IST).date().isoformat()
     session_rows = [row for row in rows if _record_session(row) == today]
     if effective_strategy(os.getenv("LIVE_SHADOW_STRATEGY", "")).strip().upper() == "HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT":
         session_rows = [row for row in session_rows if (row.get("payload") or {}).get("strategy_id") == "HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT"]
@@ -283,7 +288,6 @@ def status(fast: bool = False):
     current["state_available"] = latest_state is not None
     _, latest_saved_state = _state_payload(rows)
     latest_accepted, latest_suppressed = _latest_event_rows(session_rows)
-    counts = Counter(row.get("stage") for row in rows)
     selected = effective_strategy(os.getenv("LIVE_SHADOW_STRATEGY", "")).strip().upper()
     try:
         worker_health = json.loads(Path("data/live-observation/shadow-worker-health.json").read_text())
@@ -314,7 +318,7 @@ def status(fast: bool = False):
         "current_session_ready": latest_state is not None,
         "worker_component_health": worker_health,
         "session_warning": None if latest_state is not None else "WAITING_FOR_CURRENT_SESSION_BOOTSTRAP",
-        "operational": _operational_payload(rows, fast=fast),
+        "operational": _operational_payload(rows, fast=fast, process_start=process_start),
         "latest_state_record": latest_state,
         "latest_state_session_date": _record_session(latest_saved_state) if latest_saved_state else None,
         "latest_accepted_record": latest_accepted,
@@ -327,7 +331,8 @@ def events(limit: int = 200):
     if limit < 1 or limit > 2000:
         raise HTTPException(422, "limit must be between 1 and 2000")
     out = []
-    for row in _rows():
+    from .hilega_ui_journal_cache_v1 import read_selected, STATE_STAGES
+    for row in read_selected(STEP_AUDIT_PATH,stages=STATE_STAGES,limit=limit):
         if row.get("stage") not in {"DIRECTIONAL_DECISION", "DIRECTIONAL_LIVE_BOOTSTRAP", "DIRECTIONAL_SESSION_CUTOFF"}:
             continue
         p = row.get("payload") or {}
@@ -367,7 +372,9 @@ def wma_gap_evaluations(limit: int = 100):
     if not 1 <= limit <= 2000:
         raise HTTPException(422, "limit must be between 1 and 2000")
     today = datetime.now(IST).date().isoformat()
-    result = [r for r in _rows() if r.get("stage") in {"WMA_GAP_MINUTE_EVALUATION","COMBINED_FIVE_MINUTE_EVALUATION","COMBINED_THREE_MINUTE_EVALUATION"}
+    from .hilega_ui_journal_cache_v1 import read_selected
+    stages={"WMA_GAP_MINUTE_EVALUATION","COMBINED_FIVE_MINUTE_EVALUATION","COMBINED_THREE_MINUTE_EVALUATION"}
+    result = [r for r in read_selected(STEP_AUDIT_PATH,stages=stages,day=today,field="minute") if r.get("stage") in {"WMA_GAP_MINUTE_EVALUATION","COMBINED_FIVE_MINUTE_EVALUATION","COMBINED_THREE_MINUTE_EVALUATION"}
               and str((r.get("payload") or {}).get("minute_timestamp", "")).startswith(today)
               and r.get("status") != "RECOVERED"]
     return {"strategy_id": effective_strategy(os.getenv("LIVE_SHADOW_STRATEGY", "HILEGA_WMA_GAP_V2_LIVE_SHADOW")), "rows": [r for r in result if (r.get("payload") or {}).get("strategy_id") == effective_strategy(os.getenv("LIVE_SHADOW_STRATEGY", "HILEGA_WMA_GAP_V2_LIVE_SHADOW"))][-limit:]}
