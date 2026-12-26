@@ -93,7 +93,8 @@ def install(repo,pkg,apply):
         (stage/"tests").mkdir()
         tests=("test_nifty_three_strike_oi_v1.py","test_nifty_three_strike_oi_commentary_v1.py","test_nifty_row_f_v1.py")
         for n in tests:
-            source=(pkg if n==tests[-1] else repo)/"tests"/n
+            source=pkg/"tests"/n
+            need(source.is_file() and not source.is_symlink(),"PACKAGED_REGRESSION_MISSING:"+n)
             shutil.copy2(source,stage/"tests"/n)
         env=dict(os.environ,PYTHONPATH=str(stage/"backend"),PYTHONDONTWRITEBYTECODE="1",
             HOME=str(stage/"home"))
