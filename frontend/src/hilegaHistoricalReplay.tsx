@@ -258,7 +258,7 @@ export default function HilegaHistoricalReplay(){
 
     {combined&&<>
       {strategyVersion==='LIVE'&&<HilegaRecordedReplayCard key={selectedDate+'-recorded'} day={selectedDate} view={recordedE08(combined,selectedDate)}/>}
-      {strategyVersion==='LIVE'?<details className="panel"><summary>Full-session detailed recorded event audit</summary><HilegaCombinedDecisionAudit key={selectedDate+'-'+strategyVersion} poll={{data:combined,err:''}} reports={[]} primaryOnly historical/></details>:<section className="panel"><HilegaCombinedDecisionAudit key={selectedDate+'-'+strategyVersion} poll={{data:combined,err:''}} reports={[]} primaryOnly historical/></section>}
+      <details className="panel" key={selectedDate+'-'+strategyVersion+'-audit'} open={strategyVersion==='CURRENT'}><summary>Full-session detailed {combined.source==='RECORDED_PRIMARY_E08'?'recorded event audit':'verified replay event audit'}</summary><HilegaCombinedDecisionAudit key={selectedDate+'-'+strategyVersion} poll={{data:combined,err:''}} reports={[]} primaryOnly historical/></details>
     </>}
 
     {data&&<>
@@ -313,12 +313,15 @@ export default function HilegaHistoricalReplay(){
       {data?.source==='RECOVERED_HISTORICAL_REPLAY' ? <section className="panel"><h4>Recovered NIFTY trades · no option fills</h4><div style={{overflowX:'auto'}}><table><thead><tr><th>Direction</th><th>Signal candle</th><th>Decision</th><th>Entry time</th><th>Entry NIFTY</th><th>Exit candle</th><th>Exit NIFTY</th><th>Points</th><th>Canonical points</th></tr></thead><tbody>{((data as any).recovered_trades??[]).map((r:any)=><tr key={r.trade_id}><td>{r.direction}</td><td>{shortTime(r.entry_timestamp)}</td><td>{strategyVersion==='V1'?'ENTRY':r.candidate_decision}</td><td>{strategyVersion==='V1'?shortTime(r.entry_timestamp):r.candidate_entry_timestamp?shortTime(r.candidate_entry_timestamp):'—'}</td><td>{strategyVersion==='V1'?Number(r.entry_price).toFixed(2):r.candidate_entry_price==null?'—':Number(r.candidate_entry_price).toFixed(2)}</td><td>{shortTime(r.exit_timestamp)}</td><td>{Number(r.exit_price).toFixed(2)}</td><td>{strategyVersion==='V1'?Number(r.canonical_points).toFixed(2):r.candidate_points==null?'Not entered':Number(r.candidate_points).toFixed(2)}</td><td>{Number(r.canonical_points).toFixed(2)}</td></tr>)}</tbody></table></div><p>Denied V2 rows show the original canonical exit for comparison, not a V2 exit. Times are candle labels; no fees or slippage included.</p></section> : strategyVersion==='LIVE' ? <HilegaDirectionalReplayTrades sessionDate={selectedDate} /> : <p>Selected historical strategy: entries, exits and blocked signals are shown in the candle audit below.</p>}
 
       </>}
+      <details className="panel" key={selectedDate+'-'+strategyVersion+'-decision-audit'} open>
+      <summary>{step?'Candle-by-candle detailed':'Full-session detailed'} {strategyVersion==='LIVE'?'recorded':'reconstructed replay'} event audit</summary>
       <HilegaDecisionTable key={`${selectedDate}-${data.source}-${step?'step':'full'}`} reports={reports}
         mode="HISTORICAL" visibleUntil={until}
         emptyMessage={data.parity?.status==='PARITY_MISMATCH'
           ? 'WMA-gap decision audit is blocked: recorded live signals were not materialized into the forward V1 control. Rebuild this forward session from authoritative recorded-live lifecycles.'
           : 'No Hilega strategy rows were recorded for this session.'}
         onSelected={setReviewCheckpoint}/>
+      </details>
 
       <div className="hime-review"><h4>Manual review (separate from immutable audit)</h4>
         <p>Selected checkpoint: {reviewCheckpoint?shortTime(reviewCheckpoint):'Select View audit on a row'}</p>

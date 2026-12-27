@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import HilegaSimulatedEventAudit from './hilegaSimulatedEventAudit'
 
 type Check={selected_route?:string|null;blockers?:string[]}
 type Audit={decision_time:string;frame:Record<string,number|string|null>;owner_before?:string|null;owner_after?:string|null;entry_evaluation:Record<string,Check>;events:Array<{event:string;side:string;fill:number;reasons?:string[]}>;exit_evaluation?:unknown}
@@ -34,5 +35,6 @@ export default function HilegaV15Simulation({data}:{data:Simulation}){
       return <tr key={a.decision_time}><td>{time(a.decision_time)}</td><td>{typeof a.frame.close==='number'?number(a.frame.close):'—'}</td><td>{check(a.entry_evaluation.CE)}</td><td>{check(a.entry_evaluation.PE)}</td><td>{a.owner_before??'NONE'} / {a.owner_after??'NONE'}</td><td>{a.events.map(e=>[e.event,e.side,...(e.reasons??[])].join(' ')).join(' · ')||'—'}</td><td>{exits.map(t=>time(t.exit_time)+' '+t.side+' @ '+number(t.exit_price)).join(' · ')||'—'}</td><td><details><summary>View checks</summary><pre style={{maxWidth:420,maxHeight:320,overflow:'auto'}}>{JSON.stringify(a,null,2)}</pre></details></td></tr>
     })}
     </tbody></table></div>
+    <HilegaSimulatedEventAudit data={data}/>
   </section>
 }
