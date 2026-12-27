@@ -6,6 +6,7 @@ import HilegaReplayTradeLedger from './hilegaReplayTradeLedger'
 import HilegaCombinedDecisionAudit from './hilegaCombinedDecisionAudit'
 import type {Json} from './hilegaCombinedDecisionRows'
 import './hilegaHistoricalReplay.css'
+import HilegaV15Simulation,{type Simulation} from './hilegaV15Simulation'
 import {requestHistoricalReplay} from './hilegaHistoricalReplayRequest'
 
 type Session={
@@ -39,7 +40,9 @@ export default function HilegaHistoricalReplay(){
   const loadSequence=useRef(0)
   const [sessions,setSessions]=useState<Session[]>([])
   const [selectedDate,setSelectedDate]=useState('')
-  const [strategyVersion,setStrategyVersion]=useState<'LIVE'|'CURRENT'|'V1'|'V2'|'V2_ALIGN'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'COMBINED14'|'ROUTE_ONLY'|'NORMAL60'|'NORMAL60FOLLOW'>('LIVE')
+  const [strategyVersion,setStrategyVersion]=useState<'LIVE'|'CURRENT'|'V1'|'V2'|'V2_ALIGN'|'V2_ALIGN_LEGACY'|'PREVIOUS'|'COMBINED13'|'COMBINED14'|'ROUTE_ONLY'|'NORMAL60'|'NORMAL60FOLLOW'|'V15_E08_SIM'>('LIVE')
+  const [pricePath,setPricePath]=useState<'OHLC'|'OLHC'>('OHLC')
+  const [simulation,setSimulation]=useState<Simulation|null>(null)
   const [data,setData]=useState<Response|null>(null)
   const [combined,setCombined]=useState<Json|null>(null)
   const [error,setError]=useState('')
@@ -88,17 +91,26 @@ export default function HilegaHistoricalReplay(){
     return()=>{active=false;window.clearInterval(id)}
   },[])
 
-  useEffect(()=>{setData(null);setCombined(null);setPlaying(false);setCursor(0);setError('')},[selectedDate])
+  useEffect(()=>{setData(null);setCombined(null);setSimulation(null);setPlaying(false);setCursor(0);setError('')},[selectedDate])
 
   async function load(){
     if(!selectedDate)return
     const sequence=++loadSequence.current
-    setBusy(true);setWaitingReplay(false);setError('');setPlaying(false);setData(null);setCombined(null);setCursor(0)
+    setBusy(true);setWaitingReplay(false);setError('');setPlaying(false);setData(null);setCombined(null);setSimulation(null);setCursor(0)
     try{
       const recorded=strategyVersion==='LIVE'
       const current=strategyVersion==='CURRENT'
       const frozen=strategyVersion==='PREVIOUS'
       const encoded=encodeURIComponent(selectedDate)
+      if(strategyVersion==='V15_E08_SIM'){
+        const r=await fetch(`/api/live-shadow/hilega-rsi-two-route/e08/ohlc-simulation?session_date=${encoded}&price_path=${pricePath}`)
+        const result=await r.json()
+        if(!r.ok)throw new Error(result.detail??`Simulation HTTP ${r.status}`)
+        if(result.model!=='HILEGA_V15_E08_20_20_OHLC_SIMULATION_V1'||result.session_date!==selectedDate||result.price_path!==pricePath||result.profile!=='20/20'||result.status!=='COMPLETE'||result.observation_only!==true||result.execution_enabled!==false||result.recorded_live!==false||result.tick_continuity_verified!==false)
+          throw new Error('Invalid simulation response.')
+        if(sequence===loadSequence.current)setSimulation(result as Simulation)
+        return
+      }
       if(current||recorded){
         const cr=await requestHistoricalReplay(`/api/live-shadow/hilega-rsi-two-route/e08/combined-history/session?session_date=${encoded}&mode=${current?'CURRENT':'RECORDED'}`,()=>sequence===loadSequence.current,()=>setWaitingReplay(true))
         if(!cr)return
@@ -154,7 +166,7 @@ export default function HilegaHistoricalReplay(){
     return()=>{++loadSequence.current}
   // A selected date is a complete replay request; no separate Load click is required.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[selectedDate,strategyVersion])
+  },[selectedDate,strategyVersion,pricePath])
 
   useEffect(()=>{
     if(!selectedDate||strategyVersion!=='LIVE'||selected?.status==='COMPLETE')return
@@ -203,9 +215,10 @@ export default function HilegaHistoricalReplay(){
           {s.session_date} · {s.evidence_level} · {s.source}{s.ce_available?' · CE':''}
         </option>)}
       </select></label>
-      <label>Strategy <select aria-label="Hilega historical strategy" value={['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','COMBINED14','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)?'PREVIOUS':strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'LIVE'|'CURRENT'|'PREVIOUS'|'ROUTE_ONLY')}>
+      <label>Strategy <select aria-label="Hilega historical strategy" value={['V1','V2','V2_ALIGN_LEGACY','PREVIOUS','COMBINED13','COMBINED14','NORMAL60','NORMAL60FOLLOW'].includes(strategyVersion)?'PREVIOUS':strategyVersion} onChange={e=>setStrategyVersion(e.target.value as 'LIVE'|'CURRENT'|'PREVIOUS'|'ROUTE_ONLY'|'V15_E08_SIM')}>
         <option value="LIVE">Live Recorded</option>
         <option value="CURRENT">Verified E08 20/20 session replay</option>
+        <option value="V15_E08_SIM">HILEGA V1.5.0 + E08 20/20 (1m simulation)</option>
         <option value="ROUTE_ONLY">Current v1.5.0 route-owned replay (without E08)</option>
         <option value="PREVIOUS">Previous Strategy</option>
       </select></label>
@@ -220,6 +233,7 @@ export default function HilegaHistoricalReplay(){
         <option value="V2_ALIGN_LEGACY">Hilega alignment + dual exit (legacy)</option>
       </select></label>}
       {strategyVersion!=='LIVE'&&<label>Replay date <input aria-label="Historical replay date" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></label>}
+      {strategyVersion==='V15_E08_SIM'&&<label>Modeled price path <select aria-label="Modeled 1-minute price path" value={pricePath} onChange={e=>setPricePath(e.target.value as 'OHLC'|'OLHC')}><option value="OHLC">Open–High–Low–Close</option><option value="OLHC">Open–Low–High–Close</option></select></label>}
       {strategyVersion==='CURRENT'&&<span>Recorded session rules + E08 20/20 · verified timestamped input ledger (not a v1.5 simulation)</span>}
       {strategyVersion==='PREVIOUS'&&<span>Reconstructed from local candles · preserved version 1.1.0</span>}
       <button onClick={()=>void load()} disabled={!selectedDate||busy}>{waitingReplay?'Waiting for replay…':busy?'Loading…':'Reload session'}</button>
@@ -235,6 +249,8 @@ export default function HilegaHistoricalReplay(){
 
     {waitingReplay&&<p role="status">Another verified replay is running. Waiting for its worker slot; retrying automatically.</p>}
     {error&&<p role="alert" className="hime-error">{error}</p>}
+
+    {simulation&&<HilegaV15Simulation key={selectedDate+pricePath} data={simulation}/>}
 
     {combined&&<section className="panel">
       <HilegaCombinedDecisionAudit key={selectedDate+'-'+strategyVersion} poll={{data:combined,err:''}} reports={[]} primaryOnly historical/>
