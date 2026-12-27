@@ -11,6 +11,8 @@ from . import nifty_oi_quadrant_v1 as q
 MODEL="NIFTY_ROW_F_FORWARD_SHADOW_V1"
 ROOT=svc.ROOT/"data/live-observation/nifty-three-strike-oi"
 BATCH=256
+BE30="row_f_be30_shadow"
+BE30_ARM_POINTS=30.0
 
 def canonical(obj):
     return json.dumps(obj,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
@@ -84,22 +86,37 @@ class Evidence:
                         acquired_at=acquired.isoformat(),source="RECORDED_EXCHANGE_1M_BODY")
         except (ValueError,KeyError,TypeError):return None
 
-def eligible(row,body):
-    """Exact directional PCR and distance semantics of the qualified engine.
-    Additional live evidence requirement: verified completed exchange body.
-    """
+def eligibility_reason(row,body):
+    """Return None for eligibility, otherwise a stable diagnostic reason."""
     s=row.get("signal"); ri=row.get("recommendations",{}).get("ITM",{})
-    if not s or ri.get("action") not in ("BUY CALL (CE)","BUY PUT (PE)"):return False
-    bull=s["direction"]=="BULLISH"
+    bull=bool(s and s["direction"]=="BULLISH")
+    pcr_reason=svc.row_e_pcr_reason(row.get("pcr"),bull)
+    if pcr_reason:return pcr_reason
+    if not s or ri.get("action") not in ("BUY CALL (CE)","BUY PUT (PE)"):return "recommendation_wait"
     wall=svc.wall_at(row,"support" if bull else "resistance")
-    p=row.get("pcr"); setup=ri.get("reason","").split(":")[0].strip()
-    return (setup in ("Farsh Bounce","Chhat Rejection") and s["score"] in (1,4,6)
-            and q.stamp(row["time"]).astimezone(svc.IST).time()<=time(14)
-            and bool(wall and (wall.get("distance") or 999)<=20)
-            and (p is None or (p>=.90 if bull else p<=1.15))
-            and bool(body and (body["close"]>body["open"] if bull else body["close"]<body["open"]))
-            and q.number(ri.get("ltp")) and ri["ltp"]>0
-            and q.number(ri.get("stop")) and q.number(ri.get("target")))
+    setup=ri.get("reason","").split(":")[0].strip()
+    if setup not in ("Farsh Bounce","Chhat Rejection") or s["score"] not in (1,4,6):
+        return "setup_or_signal"
+    if not svc.row_e_entry_window(q.stamp(row["time"])):return "entry_window"
+    distance=svc.row_e_wall_distance(wall.get("distance") if wall else None)
+    if not q.number(distance) or distance > svc.ROW_E_MAX_WALL_DISTANCE:
+        return "wall_distance"
+    if not body or not (body["close"]>body["open"] if bull else body["close"]<body["open"]):return "candle_body"
+    if not (q.number(ri.get("ltp")) and ri["ltp"]>0 and q.number(ri.get("stop")) and q.number(ri.get("target"))):
+        return "contract_unavailable"
+    return None
+
+
+def eligible(row,body):
+    return eligibility_reason(row,body) is None
+
+
+def be30_state(state):
+    # Additive, lazily migrated inside the existing atomically persisted state.
+    # Never import already-open F positions; only fresh, subsequently accepted entries.
+    return state.setdefault(BE30,dict(variant=BE30,observation_only=True,
+        broker_execution_enabled=False,position=None,trades=[],decisions=[]))
+
 
 def new(day):
     return dict(model=MODEL,session=day,cursor=0,last_slot=None,positions={"E":None,"F":None},
@@ -111,7 +128,8 @@ def enter(state,row,body,ev,at,id):
     if state["last_slot"] is not None and q.stamp(state["last_slot"])>=cut:return
     state["last_slot"]=slot
     ri=row["recommendations"]["ITM"]
-    accepted=eligible(row,body)
+    reason=eligibility_reason(row,body)
+    accepted=reason is None
     quadrant=ev["traded"]["quadrant"]
     statuses={}
     for v in ("E","F"):
@@ -124,7 +142,70 @@ def enter(state,row,body,ev,at,id):
                        entry_spot=row["spot"],entry_ltp=ri["ltp"],stop=ri["stop"],target=ri["target"],
                        observation_id=id,body=body,quadrants=ev)
             state["positions"][v]=trade;statuses[v]="ENTRY_MODELED"
-    state["decisions"].append(dict(time=slot,observation_id=id,body=body,quadrants=ev,statuses=statuses))
+    state["decisions"].append(dict(time=slot,observation_id=id,body=body,quadrants=ev,statuses=statuses,eligibility_reason=reason))
+    overlay=be30_state(state)
+    if overlay["position"]:
+        status="ACTIVE"
+    elif not accepted:
+        status="WAIT" if body else "UNAVAILABLE"
+    elif q.gate(quadrant)!="PASS":
+        status=q.gate(quadrant)
+    else:
+        overlay["position"]=dict(trade_id=f"{state['session']}-{BE30}-{id}",variant=BE30,
+            side=ri["side"],strike=ri["strike"],expiry=row["expiry"],entry_at=at.isoformat(),
+            entry_spot=row["spot"],entry_ltp=ri["ltp"],stop=ri["stop"],target=ri["target"],
+            observation_id=id,body=body,quadrants=ev,contract_key=ev["traded"].get("key"),be_armed=False,
+            be_armed_at=None,last_spot_at=at.isoformat())
+        status="ENTRY_MODELED"
+    overlay["decisions"].append(dict(time=slot,observation_id=id,status=status,eligibility_reason=reason))
+
+def be30_exit_price(snapshot,trade):
+    """A captured premium can be available even if exit OI is missing."""
+    keys=[c["key"] for c in snapshot.get("catalog",[]) if c.get("strike")==trade["strike"] and c.get("side")==trade["side"]]
+    if len(keys)!=1 or (trade.get("contract_key") is not None and keys[0]!=trade["contract_key"]):return None
+    prices=[v.get("ltp") for v in snapshot.get("quotes",[]) if v.get("key")==keys[0]]
+    return prices[0] if len(prices)==1 and q.number(prices[0]) and prices[0]>0 else None
+
+
+def consume_be30(state,id,at,snapshot):
+    """Observe BE30 only; baseline positions/trades never share this object."""
+    overlay=be30_state(state)
+    t=overlay["position"]
+    if not t or id<=t["observation_id"] or at<=q.stamp(t["entry_at"]):return
+    if snapshot.get("expiry")!=t["expiry"]:return
+    if snapshot.get("provider")!="upstox" or snapshot.get("underlying")!=svc.UNDERLYING:return
+    try:
+        observed=q.stamp(snapshot["received_at"])
+        if not 0<=(at-observed).total_seconds()<=svc.MAX_AGE:return
+        if observed<=q.stamp(t["last_spot_at"]):return
+        spot,_=svc.unpack(snapshot)
+    except (ValueError,KeyError,TypeError,AttributeError):
+        # An invalid snapshot must not stall the original E/F cursor when
+        # BE30 is the only open variant.
+        return
+    bull=t["side"]=="CE"
+    favorable=spot-t["entry_spot"] if bull else t["entry_spot"]-spot
+    t["last_spot_at"]=observed.isoformat()
+    if not t["be_armed"] and favorable>=BE30_ARM_POINTS:
+        t["be_armed"]=True
+        t["be_armed_at"]=observed.isoformat()
+    target=spot>=t["target"] if bull else spot<=t["target"]
+    stop=spot<=t["stop"] if bull else spot>=t["stop"]
+    be=t["be_armed"] and favorable<=0.0
+    # Target -> armed breakeven -> original stop -> 15:15 time exit.
+    # If a quote gaps through both stops, retain the actual observed exit price.
+    reason=("TARGET" if target else "BREAKEVEN_30PT" if be else
+            "STOP_LOSS" if stop else "EOD_1515" if at.astimezone(svc.IST).time()>=time(15,15) else None)
+    if reason is None:return
+    try:
+        price=be30_exit_price(snapshot,t)
+    except (KeyError,TypeError,AttributeError):
+        price=None
+    overlay["trades"].append(dict(t,exit_at=at.isoformat(),exit_observed_at=observed.isoformat(),
+        exit_spot=spot,exit_ltp=price,exit_reason=reason,
+        itm_pnl=round((price-t["entry_ltp"])*65,2) if price is not None else None))
+    overlay["position"]=None
+
 
 def consume(state,id,at,snapshot):
     """Observe actual captured option/spot samples for exits, no inferred option fills."""
@@ -142,6 +223,7 @@ def consume(state,id,at,snapshot):
             exit_reason="TARGET" if target else "STOP_LOSS" if stop else "EOD_1515",
             itm_pnl=round((price-t["entry_ltp"])*65,2) if price is not None else None))
         state["positions"][v]=None
+    consume_be30(state,id,at,snapshot)
     state["cursor"]=id
 
 class Shadow:

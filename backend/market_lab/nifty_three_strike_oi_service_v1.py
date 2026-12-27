@@ -5,7 +5,7 @@ import json
 import math
 import os
 import tempfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, time as boundary_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from contextlib import contextmanager
@@ -17,11 +17,37 @@ UNDERLYING = "NSE_INDEX|Nifty 50"
 WALL = 1_000_000
 TACTICAL_DISTANCE = 150
 ENTRY_DISTANCE = 25
+ROW_E_MAX_WALL_DISTANCE = 20.0
+ROW_E_ENTRY_START = (9, 30)
+# Row E/F includes the 14:00 IST boundary, unlike HILEGA V1.5 (<14:00).
+ROW_E_ENTRY_CUTOFF = (14, 0)
 NET_CONFIRMATION = 600_000  # explicit 6L directional net OI threshold
 COMMENTARY_SCHEMA = 2
 MAX_AGE = 120
 ROOT = Path(__file__).resolve().parents[2]
 HISTORY = ROOT / "data" / "nifty_three_strike_history.json"
+
+
+def row_e_wall_distance(raw_distance):
+    """Zero is a real wall touch, not missing evidence."""
+    return 999 if raw_distance is None else raw_distance
+
+
+def row_e_pcr_reason(pcr, bull):
+    """Directional PCR thresholds, with missing/invalid evidence fail closed."""
+    if pcr is None:
+        return "pcr_missing"
+    if valid(pcr) is None:
+        return "pcr_invalid"
+    if not (pcr >= 0.90 if bull else pcr <= 1.15):
+        return "pcr_directional_threshold"
+    return None
+
+
+def row_e_entry_window(at):
+    """Completed 3-minute boundary in IST; 14:00 exactly is eligible."""
+    ist_time = clock(at).time()
+    return boundary_time(*ROW_E_ENTRY_START) <= ist_time <= boundary_time(*ROW_E_ENTRY_CUTOFF)
 
 
 def clock(now=None):
@@ -197,7 +223,7 @@ def level_context(row, prev, direction):
         if not opposing_wall or old["wall"]["strike"] != opposing_wall["strike"]:
             return old["setup"], old["wall"], abs(spot-old["wall"]["strike"])
     reversal = support if bull else resistance
-    if reversal["distance"]<=30 and reversal["change"] is not None and reversal["change"]>0:
+    if row_e_wall_distance(reversal.get("distance"))<=30 and reversal["change"] is not None and reversal["change"]>0:
         return "Farsh Bounce" if bull else "Chhat Rejection", reversal, reversal["distance"]
     return None,None,None
 
@@ -275,26 +301,31 @@ def commentary(row, prev, hit, mode):
     elif hit["signal_hit"] and broke and distance>ENTRY_DISTANCE:
         stage="LATE / DO NOT CHASE";candle=f"Initial break at {number(reference['strike'])}";rule=f"Spot {number(spot)} is {number(distance)} pts past {number(reference['strike'])}. Late entry risks a pullback.";execution=f"Wait for retest near {number(reference['strike'])}; proposed strike {cname}.";note=f"{setup} {number(reference['strike'])} | Late, do not chase";action=dict(action="TRADE NEARING · GET READY",confidence="LOW",reason=rule,**c_extra)
     pcr_val = row.get("pcr")
-    pcr_ok = True if pcr_val is None else ((pcr_val >= 0.90) if bull else (pcr_val <= 1.15))
-    if hit["signal_hit"] and setup and count==3 and distance<=20 and sig_sc in (1,4,6) and pcr_ok and contract and contract["ltp"] is not None and contract["ltp"]>0:
+    pcr_reason = row_e_pcr_reason(pcr_val, bull)
+    pcr_ok = pcr_reason is None
+    if hit["signal_hit"] and setup and count==3 and row_e_wall_distance(distance)<=ROW_E_MAX_WALL_DISTANCE and sig_sc in (1,4,6) and pcr_ok and contract and contract["ltp"] is not None and contract["ltp"]>0:
         stage="ENTRY WINDOW OPEN";candle="Snapshot setup: "+window(last,t);rule=f"Snapshot {setup} at {number(reference['strike'])}; verify completed 3-min candle body close on chart (skip wicks).";execution=f"Conditional {'BUY CE' if bull else 'BUY PE'} {cname} (LTP ₹{contract['ltp']:.2f}) | Spot SL {sl} (No Trail on 1 lot; book 50% at +25p on 2 lots) | Target {target} (15:15 exit).";note=f"{setup} {number(reference['strike'])} | Confirm candle close";action=dict(action="BUY CALL (CE)" if bull else "BUY PUT (PE)",confidence="HIGH CONFIDENCE" if unwind else "MEDIUM CONFIDENCE",reason=f"{setup}: {number(reference['strike'])} + {row['signal']['label']}"+(" + Call Unwinding" if bull and unwind else " + Put Unwinding" if unwind else " + Net OI confirmation")+" · confirm 3-min candle body close",**contract)
     elif hit["signal_hit"] and (prior_wall or reference):
         close=bool((prior_wall and abs(spot-prior_wall["strike"])<=30) or (reference is not None and distance<=30))
         stage="TRADE NEARING · GET READY" if close else "SIGNAL HIT / WAIT FOR LEVEL"
         candle=("Trigger Candle: " if close else "Watch ")+window(t,nxt)
         check=("above " if bull else "below ")+number((reference or prior_wall)["strike"])
-        why_wait = f"Counter-macro PCR ({number(pcr_val)}) — requires {'PCR ≥ 0.90' if bull else 'PCR ≤ 1.15'}" if (count==3 and distance<=20 and not pcr_ok) else f"Wait for ≤20p wall test + 3m body close {check}"
+        why_wait = "Fresh PCR observation required" if pcr_reason in ("pcr_missing", "pcr_invalid") else f"Counter-macro PCR ({number(pcr_val)}) — requires {'PCR ≥ 0.90' if bull else 'PCR ≤ 1.15'}" if (count==3 and row_e_wall_distance(distance)<=ROW_E_MAX_WALL_DISTANCE and not pcr_ok) else f"Wait for ≤20p wall test + 3m body close {check}"
         rule=f"Trade nearing: {why_wait}. Pre-stage {cname}; do not buy until signal passes."
         execution=f"Pre-stage {cname} (LTP ₹{contract['ltp']:.2f}) | Spot SL {sl} | Target {target}." if contract and contract.get("ltp") else f"Watch {cname}; review at {nxt:%H:%M}.";note=hit["cricket_badge"]+" | Trade nearing"
         action=dict(action="TRADE NEARING · GET READY",confidence="PRE-ALERT" if close else "LOW",reason=f"Trade nearing ({row['signal']['label']}) — {why_wait}",**c_extra)
-    if t.hour==9 and t.minute<30:
+    if (t.hour, t.minute) < ROW_E_ENTRY_START:
         stage="EARLY SESSION — WAIT UNTIL 09:30";candle="No entry before 09:30 IST"; execution="Observe only until 09:30 IST; opening volatility guard.";note="Early session | Wait until 09:30";action=dict(action="NO TRADE / WAIT",confidence="PRE-OPEN",reason="EARLY SESSION — Wait until 09:30 AM IST (proposed strike shown below)",**c_extra)
-    if t.hour*60+t.minute>840 and t.hour*60+t.minute<930:
+    if not row_e_entry_window(t) and (t.hour, t.minute) >= ROW_E_ENTRY_CUTOFF and t.hour*60+t.minute<930:
         stage="AFTER 14:00 IST CUTOFF";candle="Prime entry window ended at 14:00 IST";execution="No new entries after 14:00 IST — manage existing trades only.";note="After 14:00 cutoff | Observe only";action=dict(action="NO TRADE / WAIT",confidence="CUTOFF",reason="After 14:00 IST prime cutoff — no new entries (proposed strike for reference only)",**c_extra)
     if t.hour*60+t.minute>=930:
         stage="SESSION END / DO NOT ENTER";candle="No entry candle active";execution="Session close — historical review only.";note="Session end | Historical review only";action=dict(action="NO TRADE / WAIT",confidence=None,reason="Session closed",**c_extra)
     if not s or not r:
         stage="SIDEWAYS / DO NOT ENTER";candle="No entry candle active";rule=range_text;execution="Wait for valid ≥10L levels on both sides.";note="Missing ≥10L walls | Wait for confirmation";action=dict(action="NO TRADE / WAIT",confidence=None,reason="Wait for valid ≥10L levels on both sides.",**c_extra)
+    if pcr_reason in ("pcr_missing", "pcr_invalid"):
+        action["eligibility_reason"] = pcr_reason
+        if hit["signal_hit"] and setup and count == 3 and row_e_entry_window(t) and s and r:
+            action["reason"] = "Fresh PCR observation required"
     reason=f"{count}/3 gates passed. {execution}"
     return dict(**hit, gate_1_level=g1,gate_2_signal=g2,gate_3_oi_reaction=g3,gates_passed_count=count,
                 candle_execution_guide=dict(stage_badge=stage,target_candle_window=candle,chart_rule=rule,execution_action=execution, candle_close_verified=False),
