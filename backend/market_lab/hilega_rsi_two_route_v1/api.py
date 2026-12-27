@@ -162,3 +162,13 @@ def configuration_session(session_date:str,configuration:str):
 # E08 observation-only endpoints; existing replay routes unchanged.
 from ..hilega_e08_shadow_api_v1 import router as e08_router
 router.include_router(e08_router)
+
+@router.get('/e08/ohlc-simulation')
+def e08_ohlc_simulation(session_date:str,price_path:str='OHLC'):
+    from .e08_ohlc_replay import simulate, _BUSY
+    day=checked_day(session_date)
+    if day.isoformat()!=session_date:raise HTTPException(400,'DATE_MUST_BE_YYYY_MM_DD')
+    if not _BUSY.acquire(blocking=False):raise HTTPException(429,'E08_OHLC_SIMULATION_BUSY')
+    try:return simulate(repo(),day,price_path)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None
+    finally:_BUSY.release()
