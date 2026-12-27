@@ -88,13 +88,22 @@ def pins(repo,package):
         need(sha(package/rel)==CANDIDATE[rel],"CANDIDATE_HASH_MISMATCH:"+rel)
     need(sha(package/"scripts/qualify_hilega_combined_v1_5.py")=="6c7bf494424c6c7428dfc773d816345cf862d58e6128122bfa296e051414304a","QUALIFIED_RUNNER_HASH_MISMATCH")
     # Preserve deployed strategy, E08 lifecycle and previous replay versions.
-    for rel,h in ENGINE_PINS.items():need(sha(repo/rel)==h,"ENGINE_PIN_MISMATCH:"+rel)
+    return engine_snapshot(repo)
 
-ENGINE_PINS = {'backend/market_lab/hilega_rsi_two_route_v1/entry_filters.py': 'fb9d820b3846ba0de027a438cca33684c8eb7f959818d4256f795d741789e57a', 'backend/market_lab/hilega_rsi_two_route_v1/reference.py': '0b42caf05cb560f8d1748196cd1df4d13022e9f0f328a96545f2570df5738904', 'backend/market_lab/hilega_rsi_two_route_v1/data.py': '20edc1d4556da74203d14e4d379a499e0d34e387247bc4608e28625a3db48815', 'backend/market_lab/hilega_rsi_two_route_v1/entry_routes.py': 'c86eacb6b5c33558a8f27b7000d2c9fcc7f9326fc987369493f530e3ac723a8f', 'backend/market_lab/hilega_rsi_two_route_v1/zone_clearance.py': '996acd4a5d8a9aad10255eae8d8375f4cdc8a05918cce1229f9139259f999a9c', 'backend/market_lab/hilega_rsi_two_route_v1/calendar.py': '4a7d9a2253be20039eadd1496f7050c2340faa4a4d143df98df103dbc0d6d446', 'backend/market_lab/hilega_rsi_two_route_v1/policy.py': '96e46f62b76068c7cbf272019b408d3280f229e963f688687a007421564ec1f7', 'backend/market_lab/hilega_rsi_two_route_v1/engine.py': 'a94981b3c833ca0fa242f639597c3f28a0edbb98d7d629ca4cee6431bef2c2ac', 'backend/market_lab/hilega_rsi_two_route_v1/engine_core.py': 'c9222707f75c5e8685e030d06b71f3ce59c72a161f0d324c8e51a7f6afa1cfaa', 'backend/market_lab/hilega_rsi_two_route_v1/live.py': '0484b4d65b0a4fd541e4fbe12262672e057588f4a2fbe4764c5e54bf6787a22d', 'backend/market_lab/hilega_rsi_two_route_v1/old_policy_302.py': '592284d3eabba207cfa9c8d5ad455c2ebd0111b95bc98410a1ec39b0a77a8535', 'backend/market_lab/hilega_rsi_two_route_v1/combined_base.py': '2367bb7894f9b085e6296946ed70600746a0d3fad9b5a24a2f2c34d54bf5348a', 'backend/market_lab/hilega_rsi_two_route_v1/native_replay.py': 'd05d53bf208a37970c93d5db2cea094e9f75e2e8e40dc3a8dc6c4812b294bcbb', 'backend/market_lab/hilega_rsi_two_route_v1/native_inputs.py': 'cacbb7046726edb98696e977f998aca3756fc41099e5e3c4c3b5746931190518', 'backend/market_lab/hilega_rsi_two_route_v1/__init__.py': 'fc05e49f9d887de5e4bdb3ae135aa48b339e299c9aba20540409576aa3ad650d', 'backend/market_lab/hilega_rsi_two_route_v1/owned_exit.py': '402fdac98ab36d3a540a36ee2f0b90d6ae2fccd60b25eccad43afa4061f95333'}
+def engine_snapshot(repo):
+    current={}
+    for rel,allowed in ENGINE_PINS.items():
+        h=sha(repo/rel)
+        need(h in allowed,"ENGINE_PIN_MISMATCH:"+rel+" actual="+h)
+        current[rel]=h
+    return current
+
+# Exact candidate and published-install variants; only verified EOF blank-line differences.
+ENGINE_PINS = {'backend/market_lab/hilega_rsi_two_route_v1/entry_filters.py': ('b985228d8e0b6fddab375502674daa491b49853e38f73e3606b8e870698e320d', 'fb9d820b3846ba0de027a438cca33684c8eb7f959818d4256f795d741789e57a'), 'backend/market_lab/hilega_rsi_two_route_v1/reference.py': ('0160798e98560281a453a4a837d8b2fae6719cfc63d414e3487b6c4520646f76', '0b42caf05cb560f8d1748196cd1df4d13022e9f0f328a96545f2570df5738904'), 'backend/market_lab/hilega_rsi_two_route_v1/data.py': ('20edc1d4556da74203d14e4d379a499e0d34e387247bc4608e28625a3db48815',), 'backend/market_lab/hilega_rsi_two_route_v1/entry_routes.py': ('6ea50a87f541c66132ae530ead2e070c8113c7a504848b26d329e2540b80008c', 'c86eacb6b5c33558a8f27b7000d2c9fcc7f9326fc987369493f530e3ac723a8f'), 'backend/market_lab/hilega_rsi_two_route_v1/zone_clearance.py': ('866d6a4d8bfd06150a5968bde519ecc451422e58704accb5b995c965a2eb75ef', '996acd4a5d8a9aad10255eae8d8375f4cdc8a05918cce1229f9139259f999a9c'), 'backend/market_lab/hilega_rsi_two_route_v1/calendar.py': ('423ea2347fbefec8d0ac0728275945930eddba868c17439889c56b931ab73782', '4a7d9a2253be20039eadd1496f7050c2340faa4a4d143df98df103dbc0d6d446'), 'backend/market_lab/hilega_rsi_two_route_v1/policy.py': ('96e46f62b76068c7cbf272019b408d3280f229e963f688687a007421564ec1f7',), 'backend/market_lab/hilega_rsi_two_route_v1/engine.py': ('a94981b3c833ca0fa242f639597c3f28a0edbb98d7d629ca4cee6431bef2c2ac',), 'backend/market_lab/hilega_rsi_two_route_v1/engine_core.py': ('c9222707f75c5e8685e030d06b71f3ce59c72a161f0d324c8e51a7f6afa1cfaa',), 'backend/market_lab/hilega_rsi_two_route_v1/live.py': ('0484b4d65b0a4fd541e4fbe12262672e057588f4a2fbe4764c5e54bf6787a22d', '605ce58b78cba609f1df8c55583b0f0ba3ec9758488f739f505165f13834eeaf'), 'backend/market_lab/hilega_rsi_two_route_v1/old_policy_302.py': ('592284d3eabba207cfa9c8d5ad455c2ebd0111b95bc98410a1ec39b0a77a8535',), 'backend/market_lab/hilega_rsi_two_route_v1/combined_base.py': ('2367bb7894f9b085e6296946ed70600746a0d3fad9b5a24a2f2c34d54bf5348a',), 'backend/market_lab/hilega_rsi_two_route_v1/native_replay.py': ('7792dfb63410ce09815b93cdf1c4b7cfa5dcdecb965b827cef792c5496780446', 'd05d53bf208a37970c93d5db2cea094e9f75e2e8e40dc3a8dc6c4812b294bcbb'), 'backend/market_lab/hilega_rsi_two_route_v1/native_inputs.py': ('cacbb7046726edb98696e977f998aca3756fc41099e5e3c4c3b5746931190518',), 'backend/market_lab/hilega_rsi_two_route_v1/__init__.py': ('fc05e49f9d887de5e4bdb3ae135aa48b339e299c9aba20540409576aa3ad650d',), 'backend/market_lab/hilega_rsi_two_route_v1/owned_exit.py': ('402fdac98ab36d3a540a36ee2f0b90d6ae2fccd60b25eccad43afa4061f95333', '7275b335a4f47b28f1b68ed6a81a1c7c9874858f0193d9274971bdaff60ef366')}
 def main():
     p=argparse.ArgumentParser();p.add_argument("--repo",type=Path,required=True);p.add_argument("--package",type=Path,required=True);p.add_argument("--apply",action="store_true")
     a=p.parse_args();repo=a.repo.resolve();package=a.package.resolve();os.umask(0o077)
-    pins(repo,package);print("EXACT_SOURCE_PINS_PASS",flush=True)
+    engine_before=pins(repo,package);print("EXACT_SOURCE_PINS_PASS",flush=True)
     smoke(repo)
     before=protected();api_before=identity(API)
     backup=Path(tempfile.mkdtemp(prefix="hilega-v15-e08-replay-backup-"+datetime.now().strftime("%Y%m%d-%H%M%S")+"-",dir=Path.home()))
@@ -102,7 +111,7 @@ def main():
         if h is not None:
             (backup/rel).parent.mkdir(parents=True,exist_ok=True);shutil.copy2(repo/rel,backup/rel)
     shutil.copytree(repo/"frontend/dist",backup/"frontend/dist")
-    (backup/"manifest.json").write_text(json.dumps({"baseline":PINS,"protected":before,"api":api_before}))
+    (backup/"manifest.json").write_text(json.dumps({"baseline":PINS,"protected":before,"api":api_before,"engine_sha256":engine_before}))
     print("BACKUP_DIRECTORY:",backup,flush=True)
     with tempfile.TemporaryDirectory(prefix="hilega-v15-e08-replay-stage-") as temp:
         stage=Path(temp);front=stage/"frontend"
@@ -121,7 +130,7 @@ def main():
         dist=front/"dist";need((dist/"index.html").is_file(),"BUILD_INDEX_MISSING")
         print("STAGED_FRONTEND_BUILD_AND_TESTS_PASS",flush=True)
         if not a.apply:return
-        pins(repo,package);need(protected()==before and identity(API)==api_before,"SERVICE_CHANGED_DURING_QUALIFICATION")
+        need(pins(repo,package)==engine_before,"ENGINE_CHANGED_DURING_QUALIFICATION");need(protected()==before and identity(API)==api_before,"SERVICE_CHANGED_DURING_QUALIFICATION")
         live_dist=repo/"frontend/dist"
         need(sha(live_dist/"index.html")==sha(backup/"frontend/dist/index.html"),"LIVE_INDEX_CHANGED")
         assets=[x for x in dist.rglob("*") if x.is_file() and x!=dist/"index.html"]
@@ -141,7 +150,7 @@ def main():
             atomic(dist/"index.html",live_dist/"index.html")
             smoke(repo,True)
             need(protected()==before,"PROTECTED_SERVICE_CHANGED")
-            for rel,h in ENGINE_PINS.items():need(sha(repo/rel)==h,"ENGINE_CHANGED:"+rel)
+            need(engine_snapshot(repo)==engine_before,"ENGINE_CHANGED")
             for rel,h in CANDIDATE.items():need(sha(repo/rel)==h,"POST_HASH_MISMATCH:"+rel)
         except BaseException:
             for rel,h in PINS.items():
