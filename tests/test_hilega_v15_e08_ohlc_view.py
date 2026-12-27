@@ -15,9 +15,17 @@ from market_lab.hilega_rsi_two_route_v1 import e08_ohlc_replay as sim
 from market_lab.hilega_rsi_two_route_v1.calendar import IST, SPECIAL, required_sessions, session_day
 from market_lab.hilega_rsi_two_route_v1.data import bars, ROOTS
 from market_lab.hilega_rsi_two_route_v1 import VERSION
-from market_lab.hilega_rsi_two_route_v1 import api
+# The deployed API mounts the NIFTY router; the HILEGA router can be sealed.
+# Stub only its pre-existing history dependency for isolated routing tests.
+import types
+import importlib
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+service=types.ModuleType('market_lab.nifty_three_strike_oi_service_v1')
+service.ROOT=ROOT
+service.History=type('History',(),{})
+with patch.dict(sys.modules,{service.__name__:service}):
+    api=importlib.import_module('market_lab.nifty_three_strike_oi_api_v1')
 spec=importlib.util.spec_from_file_location('qualified_runner',ROOT/'scripts/qualify_hilega_combined_v1_5.py')
 baseline=importlib.util.module_from_spec(spec);spec.loader.exec_module(baseline)
 
@@ -57,7 +65,7 @@ class Tests(unittest.TestCase):
                 with patch.object(sim,'replay_session',side_effect=AssertionError('cache miss')):
                     self.assertEqual(result,sim.simulate(repo,DAY,path))
                 app=FastAPI();app.include_router(api.router)
-                with patch.object(api,'repo',return_value=repo):
+                with patch.object(api,'ROOT',repo):
                     response=TestClient(app).get('/api/live-shadow/hilega-rsi-two-route/e08/ohlc-simulation',params={'session_date':str(DAY),'price_path':path})
                 self.assertEqual(response.status_code,200)
                 self.assertEqual(response.json()['cache_key'],result['cache_key'])
@@ -68,7 +76,7 @@ class Tests(unittest.TestCase):
             print('QUALIFIED_RUNNER_PATH_PARITY_PASS',result['summary']['trades'])
     def test_missing_invalid_and_route(self):
         app=FastAPI();app.include_router(api.router)
-        with TemporaryDirectory() as tmp,patch.object(api,'repo',return_value=Path(tmp)):
+        with TemporaryDirectory() as tmp,patch.object(api,'ROOT',Path(tmp)):
             c=TestClient(app)
             url='/api/live-shadow/hilega-rsi-two-route/e08/ohlc-simulation'
             for params,status,detail in [
