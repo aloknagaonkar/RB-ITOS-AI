@@ -18,8 +18,8 @@ ROUTES=("/api/health","/api/config-schema","/api/state?history_limit=1",
         "/api/live-shadow/hilega-directional/status?fast=true",
         "/api/live-shadow/hilega-rsi-two-route/e08/combined-live/status",
         "/api/nifty-three-strike-oi/data","/api/nifty-three-strike-oi/backtest-ledger")
-PINS = {'backend/market_lab/hilega_rsi_two_route_v1/api.py': '137487ced88d00bc2eafcfef8a120dbade6137db334e28969cf55838eab42826', 'frontend/src/hilegaHistoricalReplay.tsx': 'd6e7b7e8a08b6a2f362511222139b93fe213d6b417d92a829630c161b39eb022', 'backend/market_lab/hilega_rsi_two_route_v1/e08_ohlc_replay.py': None, 'frontend/src/hilegaV15Simulation.tsx': None}
-CANDIDATE = {'backend/market_lab/hilega_rsi_two_route_v1/api.py': '86e31edee0f969cd8a264578f08bc1d1204f63db165c2afffb4073487081fcf4', 'frontend/src/hilegaHistoricalReplay.tsx': '5a0995632c7ed8c918b024b6389228d0aa6aa4f37f2ab11f40ce914a8975d26b', 'backend/market_lab/hilega_rsi_two_route_v1/e08_ohlc_replay.py': '8f9d67dc55d2824430ba33643bcc16648b138515c731c90e8da7bf220f0f76dc', 'frontend/src/hilegaV15Simulation.tsx': '4cc5ecfbd0cd0befe9032a7eb7a4e3f972835243fb2acd2b8408613cc59f7dbc'}
+PINS = {'frontend/src/hilegaHistoricalReplay.tsx': 'd6e7b7e8a08b6a2f362511222139b93fe213d6b417d92a829630c161b39eb022', 'backend/market_lab/hilega_rsi_two_route_v1/e08_ohlc_replay.py': None, 'frontend/src/hilegaV15Simulation.tsx': None, 'backend/market_lab/nifty_three_strike_oi_api_v1.py': 'e29f61ea7c4aa16ce1b4ac9660a22f5c5e33eb53471d02dcc5b136852d10ebdc', 'backend/market_lab/hilega_v15_e08_ohlc_api_v1.py': None}
+CANDIDATE = {'frontend/src/hilegaHistoricalReplay.tsx': '5a0995632c7ed8c918b024b6389228d0aa6aa4f37f2ab11f40ce914a8975d26b', 'backend/market_lab/hilega_rsi_two_route_v1/e08_ohlc_replay.py': '8f9d67dc55d2824430ba33643bcc16648b138515c731c90e8da7bf220f0f76dc', 'frontend/src/hilegaV15Simulation.tsx': '4cc5ecfbd0cd0befe9032a7eb7a4e3f972835243fb2acd2b8408613cc59f7dbc', 'backend/market_lab/nifty_three_strike_oi_api_v1.py': 'e8c02e9f126aac0d4588f4f7ecd3490b75dd3412d7efccaa98ded437ababaaec', 'backend/market_lab/hilega_v15_e08_ohlc_api_v1.py': '7aa01064d54c86f1ab763afa5a9b8f83e386b1d4921d63ed179e10054001d963'}
 
 def need(v,msg):
     if not v:raise RuntimeError(msg)
@@ -50,7 +50,8 @@ def get(path):
                 print("ROUTE_HTTP_200",path,flush=True)
                 return data
         except HTTPError as e:
-            if e.code not in (429,502,503,504):raise
+            if e.code not in (429,502,503,504):
+                raise RuntimeError(f"ROUTE_HTTP_{e.code} {path}: {e.read(1000).decode(errors='replace')}") from e
         except (URLError,TimeoutError):pass
         print("ROUTE_RETRY",path,flush=True)
     raise RuntimeError("API_ROUTE_NOT_READY:"+path)
@@ -92,6 +93,9 @@ def pins(repo,package):
 
 def engine_snapshot(repo):
     current={}
+    rel="backend/market_lab/hilega_rsi_two_route_v1/api.py"
+    current[rel]=sha(repo/rel)
+    need(current[rel]=="137487ced88d00bc2eafcfef8a120dbade6137db334e28969cf55838eab42826","HILEGA_ROUTE_BASELINE_CHANGED")
     for rel,allowed in ENGINE_PINS.items():
         h=sha(repo/rel)
         need(h in allowed,"ENGINE_PIN_MISMATCH:"+rel+" actual="+h)
