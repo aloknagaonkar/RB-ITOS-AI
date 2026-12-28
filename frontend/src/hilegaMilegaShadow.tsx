@@ -1,3 +1,5 @@
+import HilegaNativeCandleAudit from './hilegaNativeCandleAudit'
+import {istDay} from './hilegaNativeCandleRows'
 import UnifiedTradeMonitor from './UnifiedTradeMonitor'
 import HilegaStrategyRuleSummary,{BODY60_LIVE_VERSION} from './hilegaStrategyRuleSummary'
 import HilegaVwapAudit from './hilegaVwapAudit'
@@ -263,6 +265,9 @@ export default function HilegaMilegaShadow(){
   const combinedStatus=useE08CombinedStatus(workspaceMode==='LIVE')
   const [status,setStatus]=useState<DirectionalStatus|null>(null)
   const [rows,setRows]=useState<AuditReport[]>([])
+  const [nativeCandleFeed,setNativeCandleFeed]=useState<Record<string,any>|null>(null)
+  const [nativeCandleUpdatedAt,setNativeCandleUpdatedAt]=useState<string|null>(null)
+  const [nativeCandleError,setNativeCandleError]=useState('')
   const [dashboard,setDashboard]=useState<Dashboard|null>(null)
   const [expanded,setExpanded]=useState<string|null>(null)
   const [expandedSide,setExpandedSide]=useState<string|null>(null)
@@ -296,10 +301,14 @@ export default function HilegaMilegaShadow(){
       const g=await getDirectional<{rows:Record<string,any>[]}>('/wma-gap-evaluations?limit=100');if(active)setGapChecks(g.rows)
     }),5000)
     const stopAudit=startLivePolling(wrap('Decision candles',async()=>{
-      const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
+      const day=istDay(new Date())
+      let directional:any
+      try{
       const dr=await fetchLive('/api/live-shadow/hilega-directional-candles/live?audit_only=true&session_date='+day,controller.signal)
       if(!dr.ok)throw new Error('Decision audit HTTP '+dr.status+': '+await dr.text())
-      const directional=await dr.json()
+      directional=await dr.json()
+      if(current()){setNativeCandleFeed(directional);setNativeCandleUpdatedAt(new Date().toISOString());setNativeCandleError('')}
+      }catch(e){if(current())setNativeCandleError(String(e));throw e}
       const combined=(directional.rows??[]).some((r:any)=>r.strategy_id==='HILEGA_RSI_TWO_ROUTE_CONFIRMED_MIDPOINT')
       const results=await Promise.allSettled([
         combined?Promise.resolve([] as AuditReport[]):getBullish<AuditReport[]>('/audit-index?limit=200'),
@@ -382,6 +391,7 @@ export default function HilegaMilegaShadow(){
         <span className="pill teal">OBSERVATION ONLY</span></div>
       <HilegaCombinedDecisionAudit poll={combinedStatus} reports={[]} primaryOnly/>
     </section>
+    <HilegaNativeCandleAudit feed={nativeCandleFeed} updatedAt={nativeCandleUpdatedAt} error={nativeCandleError}/>
     <UnifiedTradeMonitor endpoint="/api/live-shadow/hilega-rsi-two-route/trades"/>
     {error&&<div className="banner error">{error}</div>}
 
