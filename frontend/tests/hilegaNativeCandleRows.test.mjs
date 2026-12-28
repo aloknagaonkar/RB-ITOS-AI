@@ -39,3 +39,14 @@ test('empty and midnight rollover remain empty',()=>{
  assert.deepEqual(M.nativeCandleRows(feed([row('10:18')]),'2026-12-29'),[])
  assert.equal(M.istDay(new Date('2026-12-28T19:00:00Z')),'2026-12-29')
 })
+const e08={session:day,strategy_version:M.NATIVE_VERSION,strategy_mode:'HILEGA_LIVE_SHADOW_ROUTE_EXITS_PLUS_E08_20_20',observation_only:true,execution_enabled:false,shared_native_owner_mutation:false,active_profile:'20/20',enabled:true,status:'VALIDATING_ACTIVE_MODEL_EXITS',selected:{owner:'NONE'}}
+test('only current compatible active E08 report appears in live audit',()=>{
+ const valid={data:e08,err:''}
+ assert.equal(M.currentE08Poll(valid,day),valid)
+ for(const patch of [{session:'2026-12-23'},{session:'2026-12-29'},{strategy_version:'1.4.0'},{strategy_mode:'other'},{observation_only:false},{execution_enabled:true},{shared_native_owner_mutation:true},{active_profile:'40/20'},{enabled:false}]){
+  const result=M.currentE08Poll({data:{...e08,...patch},err:''},day)
+  assert.equal(result.data,null);assert.ok(result.err)
+ }
+ assert.equal(M.currentE08Poll(valid,'2026-12-29').data,null)
+ assert.deepEqual(M.currentE08Poll({data:null,err:'HTTP 503'},day),{data:null,err:'HTTP 503'})
+})
