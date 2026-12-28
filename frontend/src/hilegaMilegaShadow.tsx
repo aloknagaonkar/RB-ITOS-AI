@@ -1,5 +1,5 @@
 import HilegaNativeCandleAudit from './hilegaNativeCandleAudit'
-import {istDay} from './hilegaNativeCandleRows'
+import {istDay,currentE08Poll} from './hilegaNativeCandleRows'
 import UnifiedTradeMonitor from './UnifiedTradeMonitor'
 import HilegaStrategyRuleSummary,{BODY60_LIVE_VERSION} from './hilegaStrategyRuleSummary'
 import HilegaVwapAudit from './hilegaVwapAudit'
@@ -383,15 +383,18 @@ export default function HilegaMilegaShadow(){
     <HilegaE08Workspace replay/>
   </div>
 
+  const liveE08=currentE08Poll(combinedStatus,istDay(new Date()))
+  const nativeAudit=<HilegaNativeCandleAudit feed={nativeCandleFeed} updatedAt={nativeCandleUpdatedAt} error={nativeCandleError}/>
   return <div className="shadow-page hilega-page">
     {modeSelector}
+    {!liveE08.data&&nativeAudit}
     <section className="panel shadow-panel">
       <div className="panel-heading"><div><h2>Hilega Live Shadow</h2>
-        <p>Existing entry rules and route-owned exits, with E08 20/20 spot trailing as an additional exit.</p></div>
+        <p>{liveE08.data?"Existing entry rules and route-owned exits, with E08 20/20 spot trailing as an additional exit.":"Native V1.5.0 is independent. E08 20/20 live status is not confirmed."}</p></div>
         <span className="pill teal">OBSERVATION ONLY</span></div>
-      <HilegaCombinedDecisionAudit poll={combinedStatus} reports={[]} primaryOnly/>
+      <HilegaCombinedDecisionAudit poll={liveE08} reports={[]} primaryOnly/>
     </section>
-    <HilegaNativeCandleAudit feed={nativeCandleFeed} updatedAt={nativeCandleUpdatedAt} error={nativeCandleError}/>
+    {liveE08.data&&nativeAudit}
     <UnifiedTradeMonitor endpoint="/api/live-shadow/hilega-rsi-two-route/trades"/>
     {error&&<div className="banner error">{error}</div>}
 
