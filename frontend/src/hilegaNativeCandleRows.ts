@@ -15,3 +15,15 @@ export function nativeCandleRows(feed:Json|null,day:string){
 export function nativeEvidenceLabel(r:Json){
   return r.reconstructed===true||r.audit_status==='RECOVERED'?'RECOVERED · NOT ORIGINAL LIVE':'RECORDED NATIVE'
 }
+
+// The live panel must never treat an archived or mismatched E08 report as today's owner.
+export function currentE08Poll(poll:{data:Json|null;err:string},day:string){
+  const d=poll.data
+  if(!d)return poll
+  const unavailable=(reason:string)=>({data:null,err:reason+' Native V1.5.0 audit remains independent. Archived evidence is available in Historical Replay.'})
+  if(d.session!==day)return unavailable('E08 is not active for '+day+'. Last report: '+(typeof d.session==='string'?d.session:'unavailable')+'.')
+  if(d.strategy_version!==NATIVE_VERSION || d.strategy_mode!=='HILEGA_LIVE_SHADOW_ROUTE_EXITS_PLUS_E08_20_20')return unavailable('E08 strategy version or mode does not match the current live strategy.')
+  if(d.observation_only!==true||d.execution_enabled!==false||d.shared_native_owner_mutation!==false||d.active_profile!=='20/20')return unavailable('E08 observation safety or profile not verified.')
+  if(d.enabled!==true)return unavailable('E08 is not active: '+String(d.status??'unavailable')+'.')
+  return poll
+}
