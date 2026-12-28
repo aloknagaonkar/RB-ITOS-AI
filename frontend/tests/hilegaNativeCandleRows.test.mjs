@@ -50,3 +50,9 @@ test('only current compatible active E08 report appears in live audit',()=>{
  assert.equal(M.currentE08Poll(valid,'2026-12-29').data,null)
  assert.deepEqual(M.currentE08Poll({data:null,err:'HTTP 503'},day),{data:null,err:'HTTP 503'})
 })
+test('native decision filter separates actual entries, exits, active and flat without E08',()=>{
+ const rows=[{action:'BULLISH_ENTRY',owner_after:'BULLISH'},{action:'BEARISH_EXIT',owner_after:'NONE'},{action:'BULLISH_ACTIVE',owner_after:'BULLISH'},{action:'WAIT',owner_after:'NONE'}]
+ assert.deepEqual(M.filterNativeDecisions(rows,'ALL'),rows)
+ for(const [i,kind] of ['ENTRY','EXIT','ACTIVE','FLAT'].entries())assert.deepEqual(M.filterNativeDecisions(rows,kind),[rows[i]])
+ assert.equal(M.nativeDecisionKind({action:'BEARISH_ENTRY',owner_after:'BEARISH'}),'ENTRY')
+})
