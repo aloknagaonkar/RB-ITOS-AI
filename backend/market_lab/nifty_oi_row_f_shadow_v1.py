@@ -11,6 +11,7 @@ from . import nifty_oi_quadrant_v1 as q
 MODEL="NIFTY_ROW_F_FORWARD_SHADOW_V1"
 ROOT=svc.ROOT/"data/live-observation/nifty-three-strike-oi"
 BATCH=256
+DECISION_WINDOW_SECONDS=45
 BE30="row_f_be30_shadow"
 BE30_ARM_POINTS=30.0
 
@@ -33,7 +34,7 @@ class Evidence:
     """
     def __init__(self,path):
         self.path=path; self.offset=0; self.seq=0; self.tip="0"*64
-        self.refs={}; self.latest=None; self.identity=None; self.failed=False
+        self.refs={}; self.recent=[]; self.identity=None; self.failed=False
     def refresh(self):
         if self.failed or not self.path.is_file():return
         with self.path.open("rb") as f:
@@ -58,16 +59,23 @@ class Evidence:
                             value=r.get("response")
                             self.refs[hashlib.sha256(canonical(value)).hexdigest()]=value
                             while len(self.refs)>8:self.refs.pop(next(iter(self.refs)))
-                        self.latest=(q.stamp(r["acquired_utc"]),value)
+                        acquired=q.stamp(r["acquired_utc"])
+                        observed=q.stamp(r["args"]["now"])
+                        if observed>acquired:raise ValueError("evidence clock")
+                        self.recent.append((acquired,observed,value))
+                        self.recent=self.recent[-8:]
                     self.seq+=1;self.tip=digest;self.offset=f.tell()
                 except (ValueError,KeyError,TypeError):
-                    self.failed=True;self.latest=None;return
+                    self.failed=True;self.recent=[];return
             # A partially read chain cannot provide a current verified candle.
             self.caught_up=self.offset==st.st_size
     def body(self,cut,asof):
-        if self.failed or not getattr(self,"caught_up",False) or not self.latest:return None
-        acquired,rows=self.latest
-        if not cut<=acquired<=asof or not isinstance(rows,list):return None
+        if self.failed or not getattr(self,"caught_up",False):return None
+        # Select the most recent causal acquisition, never a later snapshot.
+        sample=next((x for x in reversed(self.recent) if cut<=x[1]<=x[0]<=asof),None)
+        if sample is None:return None
+        acquired,observed,rows=sample
+        if not isinstance(rows,list):return None
         periods=[cut-timedelta(minutes=i) for i in (3,2,1)]
         found={}
         try:
@@ -231,7 +239,60 @@ class Shadow:
     No retroactive entries after a restart or stale/missed snapshot.
     """
     def __init__(self,root=ROOT):
-        self.root=Path(root);self.day=None;self.evidence=None;self.attached_at=None
+        self.root=Path(root);self.day=None;self.evidence=None;self.attached_at=None;self.pending=None
+    def confirm_slot(self,state,engine,query,view,now,caught):
+        """One bounded decision per slot; retry from fresh local PCR observations only.
+
+        Original displayed/history row is never rewritten. A retry recomputes
+        the complete recommendation and both quadrants from the actual later
+        snapshot using the same preceding three-minute rows and locked base.
+        """
+        if self.pending:
+            original,earlier=self.pending
+            cut=q.stamp(original["time"])
+            if state["last_slot"] and q.stamp(state["last_slot"])>=cut:
+                self.pending=None
+            elif (now-cut).total_seconds()>DECISION_WINDOW_SECONDS:
+                # Record an unavailable decision, not a late or fabricated fill.
+                enter(state,original,None,original["quadrants"],q.stamp(original["observed_at"]),original["observation_id"])
+                self.pending=None
+        if not self.pending:
+            row=view.get("latest") if view and view.get("status")=="AVAILABLE" else None
+            if not row or not row.get("quadrants") or not caught:return
+            cut=q.stamp(row["time"]);observed=q.stamp(row["observed_at"])
+            if (cut.date()!=now.date() or
+                state["last_slot"] and q.stamp(state["last_slot"])>=cut or
+                not 0<=(now-cut).total_seconds()<=DECISION_WINDOW_SECONDS or
+                observed<self.attached_at or
+                not 0<=(now-observed).total_seconds()<=DECISION_WINDOW_SECONDS or
+                row["observation_id"]>state["cursor"]):return
+            earlier=[r for r in reversed(view.get("rows",[])) if q.stamp(r["time"])<cut]
+            self.pending=(row,earlier)
+        if not caught:return
+        original,earlier=self.pending
+        cut=q.stamp(original["time"])
+        observed=q.stamp(original["observed_at"])
+        if not 0<=(now-cut).total_seconds()<=DECISION_WINDOW_SECONDS or observed>now:return
+        row=original
+        if original["observation_id"]!=state["cursor"] or not self.evidence.body(cut,observed):
+            # Same provider/expiry selection as the existing service; bounded
+            # local DB read, with no additional provider request or file write.
+            hit=svc.read_source(engine,now)
+            if not hit:return
+            ident,snap=hit
+            observed=q.stamp(snap["received_at"])
+            if (ident!=state["cursor"] or snap["expiry"]!=original["expiry"] or
+                observed<self.attached_at or observed<cut or
+                not 0<=(now-observed).total_seconds()<=DECISION_WINDOW_SECONDS):return
+            if not self.evidence.body(cut,observed):return
+            row=svc.make_row(snap,ident,now,original["base"],earlier)
+            if q.stamp(row["time"])!=cut:return
+            row["quadrants"]=q.evidence(q.records(query,row,now),row,now)
+        body=self.evidence.body(cut,observed)
+        if not body:return
+        enter(state,row,body,row["quadrants"],observed,row["observation_id"])
+        self.pending=None
+
     def tick(self,engine,view,now):
         day=now.date().isoformat()
         if not svc.market_open(now):return
@@ -244,7 +305,7 @@ class Shadow:
             if (state["model"],state["session"],state["broker_execution_enabled"])!=(MODEL,day,False):
                 raise ValueError("shadow state invalid")
             if self.day!=day:
-                self.day=day;self.attached_at=now
+                self.day=day;self.attached_at=now;self.pending=None
                 self.evidence=Evidence(svc.ROOT/"data/live-observation/hilega-directional-market-evidence-v1"/f"{day}.jsonl")
             self.evidence.refresh()
             with engine.connect() as conn:
@@ -262,19 +323,7 @@ class Shadow:
                     if snap.get("provider")=="upstox" and snap.get("underlying")==svc.UNDERLYING:
                         consume(state,id,t,snap)
                     else:state["cursor"]=id
-                row=view.get("latest") if view and view.get("status")=="AVAILABLE" else None
-                # Capture entry only from a fresh new row, never from historical UI replay.
-                if (row and len(records)<BATCH and row["observation_id"]==state["cursor"]
-                        and 0<=(now-q.stamp(row["time"])).total_seconds()<=45
-                        and q.stamp(row["observed_at"])>=self.attached_at
-                        and 0<=(now-q.stamp(row["observed_at"])).total_seconds()<=45):
-                    cut=q.stamp(row["time"])
-                    # Only use candle data already acquired at the trigger observation.
-                    body=self.evidence.body(cut,q.stamp(row["observed_at"]))
-                    ev=row.get("quadrants")
-                    if ev:
-                        # No fill until actual row/verified candle both available.
-                        enter(state,row,body,ev,q.stamp(row["observed_at"]),row["observation_id"])
+                self.confirm_slot(state,engine,query,view,now,len(records)<BATCH)
             if not existing or records or state["decisions"]:
                 # Avoid rewriting unchanged heartbeats.
                 if not existing or canonical(state)!=path.read_bytes():atomic(path,state)
