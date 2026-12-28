@@ -17,6 +17,7 @@ import HilegaHistoricalReplay from './hilegaHistoricalReplay'
 import HilegaE08Workspace from './hilegaE08Workspace'
 import E08TradeAudit from './hilegaE08TradeAudit'
 import HilegaCombinedDecisionAudit,{useE08CombinedStatus} from './hilegaCombinedDecisionAudit'
+import HilegaE08ValidationMonitor from './hilegaE08ValidationMonitor'
 import HilegaUpstoxSandboxDashboard from './hilegaUpstoxSandboxDashboard'
 import './liveShadow.css'
 
@@ -383,18 +384,24 @@ export default function HilegaMilegaShadow(){
     <HilegaE08Workspace replay/>
   </div>
 
-  const liveE08=currentE08Poll(combinedStatus,istDay(new Date()))
-  const nativeAudit=<HilegaNativeCandleAudit feed={nativeCandleFeed} updatedAt={nativeCandleUpdatedAt} error={nativeCandleError}/>
+  const day=istDay(new Date())
+  const liveE08=currentE08Poll(combinedStatus,day)
   return <div className="shadow-page hilega-page">
     {modeSelector}
-    {!liveE08.data&&nativeAudit}
     <section className="panel shadow-panel">
       <div className="panel-heading"><div><h2>Hilega Live Shadow</h2>
-        <p>{liveE08.data?"Existing entry rules and route-owned exits, with E08 20/20 spot trailing as an additional exit.":"Native V1.5.0 is independent. E08 20/20 live status is not confirmed."}</p></div>
+        <p>{liveE08.data?"Existing entry rules and route-owned exits, with E08 20/20 spot trailing as an additional exit.":"Live native V1.5.0 candle decisions · E08 intrabar tracking unavailable."}</p></div>
         <span className="pill teal">OBSERVATION ONLY</span></div>
-      <HilegaCombinedDecisionAudit poll={liveE08} reports={[]} primaryOnly/>
+      {liveE08.data?<HilegaCombinedDecisionAudit poll={liveE08} reports={[]} primaryOnly/>:
+        <>
+          <HilegaNativeCandleAudit feed={nativeCandleFeed} updatedAt={nativeCandleUpdatedAt} error={nativeCandleError} embedded/>
+          <details className="panel"><summary>E08 20/20 readiness · {liveE08.err?'not active':'checking status'}</summary>
+            {liveE08.err&&<p role="status" className="hd-warning">{liveE08.err}</p>}
+            <HilegaE08ValidationMonitor session={day}/>
+          </details>
+        </>}
     </section>
-    {liveE08.data&&nativeAudit}
+    {liveE08.data&&<HilegaNativeCandleAudit feed={nativeCandleFeed} updatedAt={nativeCandleUpdatedAt} error={nativeCandleError}/>}
     <UnifiedTradeMonitor endpoint="/api/live-shadow/hilega-rsi-two-route/trades"/>
     {error&&<div className="banner error">{error}</div>}
 
