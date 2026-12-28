@@ -1,26 +1,29 @@
 import {useState,Fragment} from 'react'
-import {istDay,nativeCandleRows,nativeEvidenceLabel} from './hilegaNativeCandleRows'
+import {istDay,nativeCandleRows,nativeEvidenceLabel,nativeDecisionKind,filterNativeDecisions,type NativeAuditFilter} from './hilegaNativeCandleRows'
 import './hilegaDecisionTable.css'
 
 type Json=Record<string,any>
 const value=(v:unknown)=>v===null||v===undefined||v===''?'—':String(v)
 const number=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v.toFixed(2):'—'
 const time=(v:string)=>new Date(v).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'})
-export default function HilegaNativeCandleAudit({feed,updatedAt,error}:{feed:Json|null;updatedAt:string|null;error:string}){
+export default function HilegaNativeCandleAudit({feed,updatedAt,error,embedded=false}:{feed:Json|null;updatedAt:string|null;error:string;embedded?:boolean}){
   const [expanded,setExpanded]=useState<string|null>(null)
+  const [filter,setFilter]=useState<NativeAuditFilter>("ALL")
   const day=istDay(new Date())
   const rows=nativeCandleRows(feed,day)
-  return <section className="panel shadow-panel">
-    <div className="panel-heading"><div><h2>HILEGA V1.5.0 · Native 3-minute candle audit</h2>
+  const visible=filterNativeDecisions(rows,filter)
+  return <section className={embedded?"hd-shell":"panel shadow-panel"}>
+    <div className="panel-heading"><div><h2>Candle decision audit · HILEGA V1.5.0</h2>
       <p>{day} IST · Independent of E08 20/20. Native decisions only; no E08 exit or broker fill is inferred.</p></div>
       <span className="pill teal">OBSERVATION ONLY</span></div>
     <p className="hd-muted">{rows.length} decisions · Latest decision {rows.length?time(rows[0].decision_timestamp):'—'} IST · Last successful fetch {updatedAt&&istDay(new Date(updatedAt))===day?time(updatedAt):'—'} IST. Recovered rows are distinguished from original live decisions. Journal-chain verification is not claimed by this fast view.</p>
     {error&&<p className="hd-warning" role="alert">Native audit refresh failed: {error}. Any retained rows are last fetched evidence.</p>}
+    <div className="hd-toolbar"><strong>{visible.length} / {rows.length} candle decisions</strong><label>Filter <select aria-label="Native candle filter" value={filter} onChange={e=>setFilter(e.target.value as NativeAuditFilter)}><option value="ALL">All candles</option><option value="ENTRY">Entries</option><option value="EXIT">Exits</option><option value="ACTIVE">Active candles</option><option value="FLAT">Flat candles</option></select></label></div>
     {!rows.length?<p role="status">No matching native V1.5.0 decision evidence for today's session yet.</p>:<div className="hd-scroll"><table className="hd-table hd-main">
       <thead><tr><th>Decision IST</th><th>NIFTY O / H / L / C</th><th>Owner before → after</th><th>Action</th><th>Accepted / suppressed</th><th>Evidence</th><th>Audit</th></tr></thead>
-      <tbody>{rows.map((r:Json)=>{
+      <tbody>{visible.map((r:Json)=>{
         const key=r.decision_timestamp
-        const kind=String(r.action??'').includes('ENTRY')?'entry':String(r.action??'').includes('EXIT')?'exit':'flat'
+        const kind=nativeDecisionKind(r).toLowerCase()
         return <Fragment key={key}><tr className={'hd-row hd-'+kind}>
           <td>{time(r.decision_timestamp)}</td><td>{[r.open,r.high,r.low,r.close].map(number).join(' / ')}</td>
           <td>{value(r.owner_before)} → {value(r.owner_after)}</td><td>{value(r.action)}</td>
@@ -33,7 +36,7 @@ export default function HilegaNativeCandleAudit({feed,updatedAt,error}:{feed:Jso
             <details><summary>Complete source decision row</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(r,null,2)}</pre></details>
           </div></td></tr>}
         </Fragment>
-      })}</tbody>
+      })}{!visible.length&&<tr><td colSpan={7}>No candle decisions match this filter.</td></tr>}</tbody>
     </table></div>}
   </section>
 }
