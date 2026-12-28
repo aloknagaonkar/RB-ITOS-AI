@@ -1,4 +1,5 @@
-import UnifiedTradeMonitor from './UnifiedTradeMonitor'
+import UnifiedTradeMonitor,{type TradeMonitorView} from './UnifiedTradeMonitor'
+import {shadowStages,cleanLegacyExitCopy,type ShadowStage} from './niftyOiShadowStages'
 import {startE08Polling} from './hilegaE08Polling'
 import { useEffect, useRef, useState } from 'react'
 import { fmt } from './hilegaPcrContext'
@@ -83,21 +84,21 @@ function QuadrantDetail({label,leg}:{label:string;leg?:QuadrantLeg}) {
     <p>{comparable&&leg?qExplanation[leg.quadrant]??'No comparable classification.':leg?.reason?'Evidence unavailable: '+leg.reason.replaceAll('_',' '):'No comparable evidence recorded.'}</p>
   </div>
 }
-function QuadrantOverview({value,decision,status}:{value?:Quadrants;decision?:ShadowDecision;status:string}) {
+function QuadrantOverview({value,decision,status,stages}:{value?:Quadrants;decision?:ShadowDecision;status:string;stages:ShadowStage[]}) {
   const historical=status!=='AVAILABLE'
   return <section className="panel oi-card oi-quadrant-overview" aria-label="Price + OI Confirmation">
     <div className="oi-between oi-q-overview-header"><h3>Price + OI Confirmation</h3><span className="oi-pill">{historical?'ITM · '+status.replaceAll('_',' ')+' · Historical':'ITM · Shadow only'}</span></div>
     <div className="oi-q-overview-grid">
       <QuadrantDetail label="Traded ITM" leg={value?.traded}/>
       <QuadrantDetail label="Opposing tactical wall" leg={value?.opposing_wall}/>
-      <div className="oi-q-overview-cell"><small>Row E · Reference model</small><div><span className="oi-pill">{decision?.statuses.E?.replaceAll('_',' ')??(historical?'NOT EVALUATED':'WAIT')}</span></div><p>Original Row E conditions.</p></div>
-      <div className="oi-q-overview-cell"><small>Row F · Shadow model</small><div><span className={'oi-pill '+(historical?'':decision?.statuses.F==='ENTRY_MODELED'?'oi-positive':decision?.statuses.F==='BLOCKED'?'oi-negative':'oi-warning')}>{decision?.statuses.F?.replaceAll('_',' ')??(historical?'NOT EVALUATED':'WAIT')}</span></div><p>Separate ITM quadrant eligibility.</p></div>
+      <div className="oi-q-overview-cell"><small>Row E · Reference model</small><div><span className={'oi-pill '+(!historical&&(stages[0]?.stage??0)>=4?'oi-positive':'')}>{historical?(decision?.statuses.E?.replaceAll('_',' ')??'NOT EVALUATED'):stages[0]?.label}</span></div><p>{historical?'Original Row E conditions.':stages[0]?.detail}</p></div>
+      <div className="oi-q-overview-cell"><small>Row F · Shadow model</small><div><span className={'oi-pill '+(historical?'':(stages[1]?.stage??0)>=4?'oi-positive':stages[1]?.label==='ENTRY BLOCKED'?'oi-negative':'oi-warning')}>{historical?(decision?.statuses.F?.replaceAll('_',' ')??'NOT EVALUATED'):stages[1]?.label}</span></div><p>{historical?'Separate ITM quadrant eligibility.':stages[1]?.detail}</p></div>
     </div>
     <small className="oi-q-overview-footer">{historical?'Historical or unavailable feed — no live entry.':'Verified candle and independent shadow eligibility required. No broker orders.'}</small>
   </section>
 }
 
-function Advisory({value, alt, mode, status, snap}: {value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null}) {
+function Advisory({value, alt, mode, status, snap, stages}: {value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null; stages:ShadowStage[]}) {
   const fb = (() => {
     if (!snap || value?.strike != null) return null
     const s0 = snap.support?.[0], r0 = snap.resistance?.[0]
@@ -122,7 +123,15 @@ function Advisory({value, alt, mode, status, snap}: {value?: Advice; alt?: Advic
   const strikeHeading = isBuy ? `Stage 3 · ${pTag} (CONFIRM 3-MIN BODY CLOSE)` : isNearing ? `Stage 2 · Pre-stage ${pTag} (WAIT FOR SIGNAL PASS)` : `Stage 1 · Proposed ${pTag} (DO NOT BUY YET)`
   return <section className="panel oi-card oi-advisory">
     <h3>OI Strategy Buy Recommendation</h3>
-    <div className="oi-pills"><span className={'oi-pill '+(a.action.includes('CALL')?'oi-positive':a.action.includes('PUT')?'oi-negative':isNearing?'oi-warning':'')}>{isBuy?'STAGE 3 · CONDITIONAL '+a.action:isNearing?'STAGE 2 · '+a.action:'STAGE 1 · '+a.action}</span>{a.confidence && <span className="oi-pill">{a.confidence}</span>}</div>
+    {available&&<div className="oi-contract" aria-label="Recorded shadow entry status">
+      <small>Recorded shadow lifecycle · independent ITM models</small>
+      {stages.map(r=><div key={r.name} style={{borderTop:'1px solid #53647755',paddingTop:8,marginTop:6}}>
+        <div className="oi-between"><b>{r.name}</b><span className={'oi-pill '+(r.stage>=4?'oi-positive':r.stage===1?'':'oi-warning')}>STAGE {r.stage} · {r.label}</span></div>
+        {r.contract&&<b>{r.contract}</b>}<small>{r.detail}</small>
+      </div>)}
+    </div>}
+    <small>OI snapshot proposal · not a confirmed entry{mode==='ATM'?' · shadow models use ITM only':''}</small>
+    <div className="oi-pills"><span className={'oi-pill '+(a.action.includes('CALL')?'oi-positive':a.action.includes('PUT')?'oi-negative':isNearing?'oi-warning':'')}>{isBuy?'STAGE 3 · CONDITIONAL '+a.action+' · SNAPSHOT ONLY':isNearing?'STAGE 2 · '+a.action:'STAGE 1 · '+a.action}</span>{a.confidence && <span className="oi-pill">{a.confidence}</span>}</div>
     <p>{a.reason}</p>
     {(() => {
       const pStrike = a.strike ?? fb?.primary.strike
@@ -149,7 +158,7 @@ function Advisory({value, alt, mode, status, snap}: {value?: Advice; alt?: Advic
         {(alt?.strike ?? fb?.secondary.strike) != null && <div className="oi-between" style={{borderTop:'1px solid #53647755',marginTop:8,paddingTop:8}}><small>{aTag}: <b>NIFTY {fmt(alt?.strike ?? fb?.secondary.strike)} {alt?.side ?? fb?.secondary.side}</b></small><small>LTP <b>{money(alt?.ltp)}</b></small></div>}
       </div>
     })()}
-    <small>Finalized Row E (71.9% Win · 3.15 PF): ≤20p Wall + PCR (≥0.90 CE / ≤1.15 PE) + 09:30–14:00 IST + 3m body close · Exit: No Trail (1 lot) / 50% at +25p (2 lots) · Max 2 SL/day. No automatic order execution.</small>
+    <small>Row E/F: ≤20p wall + PCR (≥0.90 CE / ≤1.15 PE) + 09:30–14:00 IST inclusive + verified 3m body. Row F adds traded ITM Short Covering / Long Unwinding; opposing wall quadrant is display-only. Baseline exits: spot target / SL / 15:15. Independent BE30: arms at +30 favorable spot points; breakeven on return to entry spot. No scale-out or daily SL cap for these shadow variants. No broker execution.</small>
   </section>
 }
 
@@ -167,7 +176,7 @@ function CommentaryPanel({value,status}:{value?:Commentary;status:string}) {
     </div></div>
     <div className="oi-gates">{[value.gate_1_level,value.gate_2_signal,value.gate_3_oi_reaction].map((g,i)=><div className="oi-gate" key={g.label}><div className="oi-between"><b>Gate {i+1}: {g.label}</b><span className={'oi-pill '+gateColor(g.status)}>{g.status}</span></div><p>{g.detail}</p></div>)}</div>
     {value.outlook_ahead&&<div className="oi-outlook"><h4>Outlook Ahead{!available?" · historical":""}</h4><p>{value.outlook_ahead}</p></div>}
-    <div className="oi-entry-guide"><h3>3-Min Chart &amp; Entry Execution</h3><div className="oi-entry-window">{available?guide.target_candle_window:'Historical snapshot: '+guide.target_candle_window}</div><p>{guide.chart_rule}</p><strong>{available?guide.execution_action:'Do not act on stale or historical OI. Wait for a fresh observation.'}</strong><small>OI snapshots do not verify candle OHLC. Confirm the completed candle body on the chart; no automatic order execution.</small></div>
+    <div className="oi-entry-guide"><h3>3-Min Chart &amp; Entry Execution</h3><div className="oi-entry-window">{available?guide.target_candle_window:'Historical snapshot: '+guide.target_candle_window}</div><p>{guide.chart_rule}</p><strong>{available?cleanLegacyExitCopy(guide.execution_action):'Do not act on stale or historical OI. Wait for a fresh observation.'}</strong><small>OI snapshots do not verify candle OHLC. Confirm the completed candle body on the chart; no automatic order execution.</small></div>
     <div className="oi-commentary-row"><h4>1. Current Market Range &amp; Details</h4><p>{value.market_range_details}</p></div>
     <div className="oi-commentary-row"><h4>2. What Next to Take a Trade</h4><div className="oi-next-grid"><div className="oi-next oi-positive"><b>BUY CE — Bullish</b><p>{value.bullish_next_step}</p></div><div className="oi-next oi-negative"><b>BUY PE — Bearish</b><p>{value.bearish_next_step}</p></div></div></div>
     <div className="oi-commentary-row"><h4>3. Why Trade Is / Is Not Taken Right Now</h4><p>{available?value.why_trade_decision:'Feed unavailable or market closed. Historic gates are not an active entry.'}</p></div>
@@ -268,6 +277,7 @@ export default function NiftyThreeStrikeOi() {
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const [replayDate,setReplayDate] = useState('')
+  const [monitorView,setMonitorView]=useState<TradeMonitorView|null>(null)
   const selectedDate=useRef('')
   const [sound,setSound]=useState(false)
   const audio=useRef<AudioContext|null>(null)
@@ -343,6 +353,7 @@ export default function NiftyThreeStrikeOi() {
   },[])
   const s = data?.latest
   const status = error ? 'UNAVAILABLE' : data?.status ?? 'LOADING'
+  const stages=shadowStages({day:data?.date,status,mode,snap:s,state:data?.row_f_shadow,monitor:monitorView,today:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})})
   const bases = [...new Set([...(s?.bases??[]),...(data?.base!=null?[data.base]:[])])].sort((a,b)=>a-b)
   const guidance=data?.base_guidance
   const dates=(data?.available_dates??[]).filter(day=>day!==new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}))
@@ -367,10 +378,10 @@ export default function NiftyThreeStrikeOi() {
       <small>Read-only PCR observations · three-minute snapshots · exchange OI publication time unknown · no order execution</small>
     </section>
     {tab==='backtest' ? <BacktestAuditView/> : <>
-    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s}/><Walls rows={s?.resistance??[]} support={false}/></div>
-    <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status}/>
+    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s} stages={stages}/><Walls rows={s?.resistance??[]} support={false}/></div>
+    <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status} stages={stages}/>
     <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
-    <UnifiedTradeMonitor endpoint="/api/nifty-three-strike-oi/trades"/>
+    <UnifiedTradeMonitor endpoint="/api/nifty-three-strike-oi/trades" onView={setMonitorView}/>
     <div className="oi-analysis-grid">
       <section className="panel oi-card">
         <div className="oi-kpis"><div><small>NIFTY 50 Spot</small><strong>{fmt(s?.spot)}</strong></div><div><small>PCR (±500)</small><strong>{fmt(s?.pcr)}</strong></div><div><small>Net 3-Strike Diff</small><strong className={signClass(s?.difference)}>{lakhs(s?.difference)}</strong></div></div>
