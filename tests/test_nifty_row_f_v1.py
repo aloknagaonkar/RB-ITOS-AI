@@ -60,7 +60,7 @@ class Test(unittest.TestCase):
             p=Path(d)/"e.jsonl"
             bars=[dict(timestamp=(T-timedelta(minutes=i)).isoformat(),open=100,high=103,low=99,close=102) for i in (3,2,1)]
             r=dict(model="HILEGA_MARKET_EVIDENCE_V1",sequence=1,previous_hash="0"*64,
-                   kind="underlying",status="OK",acquired_utc=T.isoformat(),response=bars)
+                   kind="underlying",status="OK",acquired_utc=T.isoformat(),args={"now":T.isoformat()},response=bars)
             r["record_hash"]=hashlib.sha256(sh.canonical(r)).hexdigest()
             p.write_bytes(sh.canonical(r)+b"\n")
             reader=sh.Evidence(p);reader.refresh()
