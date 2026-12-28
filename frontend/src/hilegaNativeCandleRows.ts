@@ -27,3 +27,15 @@ export function currentE08Poll(poll:{data:Json|null;err:string},day:string){
   if(d.enabled!==true)return unavailable('E08 is not active: '+String(d.status??'unavailable')+'.')
   return poll
 }
+
+export type NativeAuditFilter='ALL'|'ENTRY'|'EXIT'|'ACTIVE'|'FLAT'
+export function nativeDecisionKind(row:Json):Exclude<NativeAuditFilter,'ALL'>{
+  const action=typeof row.action==='string'?row.action:''
+  if(action.includes('ENTRY'))return 'ENTRY'
+  if(action.includes('EXIT'))return 'EXIT'
+  if(row.owner_after==='BULLISH'||row.owner_after==='BEARISH')return 'ACTIVE'
+  return 'FLAT'
+}
+export function filterNativeDecisions(rows:Json[],filter:NativeAuditFilter){
+  return filter==='ALL'?rows:rows.filter(r=>nativeDecisionKind(r)===filter)
+}
