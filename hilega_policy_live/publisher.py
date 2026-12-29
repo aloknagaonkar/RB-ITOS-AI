@@ -450,6 +450,23 @@ class Publisher:
                 if body:
                     self.cache[key] = dict(feed=feed, at=at.isoformat())
 
+    def ensure_independent_spot_subscription(self):
+        """Keep the capture-only index feed independent of policy evaluation."""
+        if self.independent_feed_tap is None:
+            return
+        with self.stream_lock:
+            if not self.connected or self.streamer is None or UNDERLYING in self.subscribed:
+                return
+            streamer = self.streamer
+            epoch = self.independent_stream_epoch
+        # The SDK may call a connection callback during subscription; never
+        # hold the stream lock across the transport call.
+        streamer.subscribe([UNDERLYING], 'full')
+        with self.stream_lock:
+            if (self.connected and self.streamer is streamer
+                    and self.independent_stream_epoch == epoch):
+                self.subscribed.add(UNDERLYING)
+
     def subscribe(self):
         if not self.connected:
             return
@@ -606,6 +623,7 @@ class Publisher:
                 try:
                     self.refresh_independent_tap()
                     self.maintain_stream()
+                    self.ensure_independent_spot_subscription()
                     self.drain()
                     publish_active_marks(self)
                     self.read_audit()
