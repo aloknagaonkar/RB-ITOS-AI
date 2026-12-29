@@ -1,3 +1,4 @@
+import NiftyOiContinuation from './niftyOiContinuation'
 import UnifiedTradeMonitor,{type TradeMonitorView} from './UnifiedTradeMonitor'
 import {shadowStages,cleanLegacyExitCopy,hasRecordedShadowPosition,snapshotConfidenceExplanation,type ShadowStage} from './niftyOiShadowStages'
 import {startE08Polling} from './hilegaE08Polling'
@@ -391,6 +392,7 @@ export default function NiftyThreeStrikeOi() {
     <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status} stages={stages}/>
     <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
     <UnifiedTradeMonitor endpoint="/api/nifty-three-strike-oi/trades" onView={setMonitorView}/>
+    <NiftyOiContinuation sessionDate={replayDate}/>
     <div className="oi-analysis-grid">
       <section className="panel oi-card">
         <div className="oi-kpis"><div><small>NIFTY 50 Spot</small><strong>{fmt(s?.spot)}</strong></div><div><small>PCR (±500)</small><strong>{fmt(s?.pcr)}</strong></div><div><small>Net 3-Strike Diff</small><strong className={signClass(s?.difference)}>{lakhs(s?.difference)}</strong></div></div>

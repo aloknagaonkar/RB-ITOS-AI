@@ -99,3 +99,13 @@ def trade_monitor(session_date: str | None = None):
         return get_trades(ROOT, session_date)
     except ValueError:
         raise HTTPException(422, "Invalid IST session date") from None
+
+
+@router.get("/api/nifty-three-strike-oi/continuation")
+def continuation(session_date: str | None = None):
+    from .nifty_row_g8_forward_ui_v1 import view
+    from fastapi.responses import JSONResponse
+    try:
+        return JSONResponse(view(ROOT, session_date), headers={"Cache-Control": "no-store"})
+    except ValueError:
+        raise HTTPException(422, "Invalid IST session date") from None

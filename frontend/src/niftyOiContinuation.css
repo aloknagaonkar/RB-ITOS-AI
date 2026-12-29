@@ -1,0 +1,14 @@
+.oi-continuation { margin:16px 0; }
+.oi-continuation h4 { margin:20px 0 8px; font-size:1rem; }
+.oi-cont-sub { color:#a8b9c3; font-size:.85rem; margin:8px 0 12px; }
+.oi-cont-toolbar { display:flex; flex-wrap:wrap; gap:16px; margin:16px 0; }
+.oi-cont-toolbar label { display:flex; align-items:center; gap:8px; }
+.oi-cont-model { text-align:left; white-space:nowrap; }
+.oi-cont-model[aria-pressed=true] { outline:1px solid #75c5ba; }
+.oi-cont-position { padding:12px; border:1px solid #34535c; border-radius:8px; margin-bottom:12px; }
+.oi-continuation td { vertical-align:top; }
+.oi-continuation summary { cursor:pointer; white-space:nowrap; }
+.oi-cont-evidence { min-width:240px; max-width:520px; text-align:left; font-size:.8rem; }
+.oi-cont-evidence dt { color:#8caab7; padding-top:7px; }
+.oi-cont-evidence dd { margin:0; overflow-wrap:anywhere; }
+.oi-cont-evidence pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:3px 0; max-height:320px; overflow:auto; }
