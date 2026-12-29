@@ -11,7 +11,7 @@ from . import nifty_oi_quadrant_v1 as q
 MODEL="NIFTY_ROW_F_FORWARD_SHADOW_V1"
 ROOT=svc.ROOT/"data/live-observation/nifty-three-strike-oi"
 BATCH=256
-DECISION_WINDOW_SECONDS=45
+DECISION_WINDOW_SECONDS=60
 BE30="row_f_be30_shadow"
 BE30_ARM_POINTS=30.0
 
@@ -130,7 +130,7 @@ def new(day):
     return dict(model=MODEL,session=day,cursor=0,last_slot=None,positions={"E":None,"F":None},
                 trades=[],decisions=[],observation_only=True,broker_execution_enabled=False)
 
-def enter(state,row,body,ev,at,id):
+def enter(state,row,body,ev,at,id,*,confirmation_timing=None):
     cut=q.stamp(row["time"])
     slot=cut.isoformat()
     if state["last_slot"] is not None and q.stamp(state["last_slot"])>=cut:return
@@ -151,6 +151,8 @@ def enter(state,row,body,ev,at,id):
                        observation_id=id,body=body,quadrants=ev)
             state["positions"][v]=trade;statuses[v]="ENTRY_MODELED"
     state["decisions"].append(dict(time=slot,observation_id=id,body=body,quadrants=ev,statuses=statuses,eligibility_reason=reason))
+    if confirmation_timing is not None:
+        state["decisions"][-1]["confirmation_timing"]=confirmation_timing
     overlay=be30_state(state)
     if overlay["position"]:
         status="ACTIVE"
@@ -238,8 +240,23 @@ class Shadow:
     """Single existing OI worker writes a dated independent state.
     No retroactive entries after a restart or stale/missed snapshot.
     """
-    def __init__(self,root=ROOT):
+    def __init__(self,root=ROOT,decision_clock=None):
         self.root=Path(root);self.day=None;self.evidence=None;self.attached_at=None;self.pending=None
+        self.decision_clock=decision_clock;self.pending_since=None;self.pending_attempts=0
+    def evaluated_at(self,now):
+        # Deterministic tests/replays supply tick time, live scheduler supplies a clock.
+        return max(now,self.decision_clock()) if self.decision_clock else now
+    def timing(self,now,evaluated,observed,body,outcome):
+        return dict(model="NIFTY_OI_CONFIRMATION_TIMING_V1",window_seconds=DECISION_WINDOW_SECONDS,
+                    pending_since=self.pending_since.isoformat() if self.pending_since else None,
+                    attempts=self.pending_attempts,worker_tick_at=now.isoformat(),
+                    decision_evaluated_at=evaluated.isoformat(),quote_received_at=observed.isoformat(),
+                    candle_acquired_at=body.get("acquired_at") if body else None,outcome=outcome)
+    def expire(self,state,original,now,evaluated):
+        observed=q.stamp(original["observed_at"])
+        enter(state,original,None,original["quadrants"],observed,original["observation_id"],
+              confirmation_timing=self.timing(now,evaluated,observed,None,"DEADLINE_EXPIRED"))
+        self.pending=None
     def confirm_slot(self,state,engine,query,view,now,caught):
         """One bounded decision per slot; retry from fresh local PCR observations only.
 
@@ -252,10 +269,9 @@ class Shadow:
             cut=q.stamp(original["time"])
             if state["last_slot"] and q.stamp(state["last_slot"])>=cut:
                 self.pending=None
-            elif (now-cut).total_seconds()>DECISION_WINDOW_SECONDS:
+            elif (self.evaluated_at(now)-cut).total_seconds()>DECISION_WINDOW_SECONDS:
                 # Record an unavailable decision, not a late or fabricated fill.
-                enter(state,original,None,original["quadrants"],q.stamp(original["observed_at"]),original["observation_id"])
-                self.pending=None
+                self.expire(state,original,now,self.evaluated_at(now))
         if not self.pending:
             row=view.get("latest") if view and view.get("status")=="AVAILABLE" else None
             if not row or not row.get("quadrants") or not caught:return
@@ -268,6 +284,8 @@ class Shadow:
                 row["observation_id"]>state["cursor"]):return
             earlier=[r for r in reversed(view.get("rows",[])) if q.stamp(r["time"])<cut]
             self.pending=(row,earlier)
+            self.pending_since=now;self.pending_attempts=0
+        self.pending_attempts+=1
         if not caught:return
         original,earlier=self.pending
         cut=q.stamp(original["time"])
@@ -290,7 +308,12 @@ class Shadow:
             row["quadrants"]=q.evidence(q.records(query,row,now),row,now)
         body=self.evidence.body(cut,observed)
         if not body:return
-        enter(state,row,body,row["quadrants"],observed,row["observation_id"])
+        evaluated=self.evaluated_at(now)
+        if (evaluated-cut).total_seconds()>DECISION_WINDOW_SECONDS:
+            self.expire(state,original,now,evaluated)
+            return
+        enter(state,row,body,row["quadrants"],observed,row["observation_id"],
+              confirmation_timing=self.timing(now,evaluated,observed,body,"BODY_VERIFIED"))
         self.pending=None
 
     def tick(self,engine,view,now):
@@ -305,7 +328,7 @@ class Shadow:
             if (state["model"],state["session"],state["broker_execution_enabled"])!=(MODEL,day,False):
                 raise ValueError("shadow state invalid")
             if self.day!=day:
-                self.day=day;self.attached_at=now;self.pending=None
+                self.day=day;self.attached_at=now;self.pending=None;self.pending_since=None;self.pending_attempts=0
                 self.evidence=Evidence(svc.ROOT/"data/live-observation/hilega-directional-market-evidence-v1"/f"{day}.jsonl")
             self.evidence.refresh()
             with engine.connect() as conn:
