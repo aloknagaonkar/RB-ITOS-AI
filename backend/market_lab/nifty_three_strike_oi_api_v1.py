@@ -101,6 +101,14 @@ def trade_monitor(session_date: str | None = None):
         raise HTTPException(422, "Invalid IST session date") from None
 
 
+# This router is mounted in the running application even when its HILEGA
+# router is imported from a sealed release. Do not rely on a second mount.
+@router.get("/api/live-shadow/hilega-rsi-two-route/e08/ohlc-simulation")
+def hilega_e08_ohlc_simulation(session_date: str, price_path: str = "OHLC"):
+    from .hilega_v15_e08_ohlc_api_v1 import simulation_response
+    return simulation_response(ROOT, session_date, price_path)
+
+
 @router.get("/api/nifty-three-strike-oi/continuation")
 def continuation(session_date: str | None = None):
     from .nifty_row_g8_forward_ui_v1 import view

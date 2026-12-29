@@ -14,14 +14,14 @@ from urllib.request import build_opener, ProxyHandler
 
 API="hilega-api.service"
 BASE={
- "backend/market_lab/nifty_three_strike_oi_api_v1.py":"e29f61ea7c4aa16ce1b4ac9660a22f5c5e33eb53471d02dcc5b136852d10ebdc",
+ "backend/market_lab/nifty_three_strike_oi_api_v1.py":"e8c02e9f126aac0d4588f4f7ecd3490b75dd3412d7efccaa98ded437ababaaec",
  "backend/market_lab/nifty_row_g8_forward_ui_v1.py":None,
  "frontend/src/NiftyThreeStrikeOi.tsx":"6e925a0cd87ad8a7cc87fa5dfa2db17043545511237595631562d5652eb69902",
  "frontend/src/niftyOiContinuation.tsx":None,
  "frontend/src/niftyOiContinuation.css":None,
 }
 NEW={
- "backend/market_lab/nifty_three_strike_oi_api_v1.py":"6512d64ea2cbbe6d4446e7377dc6023eb196741d9404e685c4d83a668a7c3c22",
+ "backend/market_lab/nifty_three_strike_oi_api_v1.py":"6a52c42b659e700e3d3223d4aeab6c5cc4312535943199914262d23488064e59",
  "backend/market_lab/nifty_row_g8_forward_ui_v1.py":"b35324319b05438bd9588b9df469e7780cdf9bb745a57aae89080341a0cdcd07",
  "frontend/src/NiftyThreeStrikeOi.tsx":"5609a5642d5d594913fa25170ebce8ccff4c808a952efc05941a9c141c7b6c5e",
  "frontend/src/niftyOiContinuation.tsx":"f70aee8019f6ca060c4a5918c4f537c6861dab731f7ba9f80dce293bf9c6a42c",
@@ -84,6 +84,10 @@ def wait_smoke(repo,new=False,chunk=None):
 def install(repo,pkg,apply):
     pins(repo,pkg)
     need(sha(pkg/'tests/test_nifty_row_g8_forward_ui_v1.py')=='ed953a3d99716b8c1d8f20a09edeca048f9f6f0a8343dd181ab1d768154a7254','TEST_PIN_MISMATCH')
+    api_path="backend/market_lab/nifty_three_strike_oi_api_v1.py"
+    current=(repo/api_path).read_bytes(); candidate=(pkg/api_path).read_bytes()
+    need(candidate.startswith(current+b"\n\n@router.get(\"/api/nifty-three-strike-oi/continuation\")"),"API_NOT_APPEND_ONLY")
+    print("EXISTING_E08_OHLC_ROUTE_PRESERVED",flush=True)
     before=services();smoke(repo)
     need("ActiveState=active" in before["nifty-row-g8-forward-v1.service"],"WATCHER_NOT_RUNNING")
     print("SOURCE_PINS_AND_EXISTING_HEALTH_PASS",flush=True)
