@@ -1,4 +1,4 @@
-"""Deploy only the OI confirmation timing correction after hours; flat state required."""
+"""Deploy only the OI confirmation timing correction with explicit intraday opt-in; flat state required."""
 import argparse, fcntl, hashlib, json, os, shutil, signal, subprocess, tempfile, time
 from datetime import datetime, time as walltime
 from pathlib import Path
@@ -26,8 +26,8 @@ def clock(): return datetime.now(IST)
 def intraday(now):
     return now.weekday()<5 and walltime(9,0)<=now.time()<walltime(15,35)
 
-def require_window(now):
-    need(not intraday(now),"MARKET_HOURS_DEPLOYMENT_BLOCKED")
+def require_window(now,allow_intraday=False):
+    need(allow_intraday or not intraday(now),"MARKET_HOURS_DEPLOYMENT_BLOCKED")
 
 def require_flat(s,day):
     need(s.get("session")==day and s.get("model")=="NIFTY_ROW_F_FORWARD_SHADOW_V1"
@@ -109,8 +109,8 @@ def tests(repo,pkg):
             str(pkg/"backend"),str(pkg/"tests"),"-q","-p","no:cacheprovider",
             *(str(pkg/"tests"/n) for n in TESTS)],cwd=pkg,env=env,check=True)
 
-def install(repo,pkg,apply):
-    if apply:require_window(clock())
+def install(repo,pkg,apply,allow_intraday=False):
+    if apply:require_window(clock(),allow_intraday)
     pins(repo,pkg,OLD)
     need(Path(ctl("show",UNIT,"-p","WorkingDirectory","--value")).resolve()==repo,"WORKER_REPO_MISMATCH")
     before=identity(UNIT);guard=protected();safety(repo)
@@ -128,7 +128,7 @@ def install(repo,pkg,apply):
     if not apply:
         print("READ_ONLY_QUALIFICATION_PASS",flush=True)
         return
-    require_window(clock());flat(repo,clock())
+    require_window(clock(),allow_intraday);flat(repo,clock())
     need(identity(UNIT)==before and protected()==guard,"SERVICE_CHANGED_DURING_QUALIFICATION")
     backup=Path(tempfile.mkdtemp(prefix="nifty-oi-confirmation-window-backup-"+clock().strftime("%Y%m%d-%H%M%S")+"-",dir=Path.home()))
     for rel,h in OLD.items():
@@ -143,7 +143,7 @@ def install(repo,pkg,apply):
         if p is not None:
             shutil.copy2(p,backup/p.name)
             need(sha(backup/p.name)==sha(p),"SHADOW_BACKUP_MISMATCH")
-        require_window(clock());pins(repo,pkg,OLD)
+        require_window(clock(),allow_intraday);pins(repo,pkg,OLD)
         need(protected()==guard,"PROTECTED_SERVICES_CHANGED")
         changed=True
         for rel in NEW:atomic_copy(pkg/rel,repo/rel)
@@ -160,7 +160,7 @@ def install(repo,pkg,apply):
         receipt=dict(status="DEPLOYMENT_PASS",backup=str(backup),restarted_only=UNIT,
             before=before,after=after,protected_services_unchanged=True,
             reference_ledgers_unchanged=True,broker_execution_enabled=False,
-            intraday_override=False,historical_replay_rerun=False,next_boundary_validation_pending=True,
+            intraday_override=allow_intraday,historical_replay_rerun=False,next_boundary_validation_pending=True,
             confirmation_window_seconds=60,pending_poll_seconds=2,normal_poll_seconds=10,
             decision_timing_telemetry=True,file_sha256=NEW)
         (backup/"receipt.json").write_text(json.dumps(receipt,indent=2))
@@ -183,10 +183,12 @@ def main():
     p.add_argument("--repo",required=True,type=Path);p.add_argument("--package",required=True,type=Path)
     g=p.add_mutually_exclusive_group(required=True)
     g.add_argument("--apply",action="store_true");g.add_argument("--check",action="store_true")
+    p.add_argument("--allow-intraday",action="store_true",help="Explicitly authorize an intraday restart of the observation-only OI worker")
     a=p.parse_args();os.umask(0o077)
+    if a.allow_intraday and not a.apply:p.error("--allow-intraday requires --apply")
     def interrupt(*_):raise KeyboardInterrupt("interrupted")
     signal.signal(signal.SIGTERM,interrupt)
     with (Path.home()/".nifty-row-f-deploy.lock").open("a") as f:
         fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        install(a.repo.resolve(),a.package.resolve(),a.apply)
+        install(a.repo.resolve(),a.package.resolve(),a.apply,a.allow_intraday)
 if __name__=="__main__":main()
