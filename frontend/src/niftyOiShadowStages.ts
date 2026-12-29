@@ -60,3 +60,14 @@ export function shadowStages({day,status,snap,state,monitor,today}:{day?:string;
  return rows
 }
 export const cleanLegacyExitCopy=(s:string)=>s.replace(' (No Trail on 1 lot; book 50% at +25p on 2 lots)','')
+
+/** Prioritize only verified, currently open shadow positions. */
+export const hasRecordedShadowPosition=(rows:readonly ShadowStage[])=>rows.some(r=>r.stage===4||r.stage===5)
+/** Mirrors the existing snapshot classification; never assigns or upgrades confidence. */
+export function snapshotConfidenceExplanation(action:string,confidence:string|null):string|null{
+ const side=action==='BUY CALL (CE)'?'Call':action==='BUY PUT (PE)'?'Put':null
+ if(!side)return null
+ if(confidence==='HIGH CONFIDENCE')return `${side} OI unwinding confirmed at the reference wall. Rule-based setup confidence, not a win probability or entry confirmation.`
+ if(confidence==='MEDIUM CONFIDENCE')return `Directional net OI passed (≥6L); ${side} OI unwinding at the reference wall was not confirmed. Rule-based setup confidence, not a win probability or entry confirmation.`
+ return null
+}
