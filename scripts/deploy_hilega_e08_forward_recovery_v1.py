@@ -14,7 +14,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 WORKER_SHA = "4b555ed4d2c44920666ba15e67152673d5a4989e6e9dbd56ba1f39a865ad0a16"
-TEST_SHA = "78509808fcc42d54e6219548af7ed08edbd9bdf3e28d3ceea8138e00a864ccce"
+TEST_SHA = "e973f51c5314e9d42de3c1d35df9650422615bffb1c50dcdfc5dd9f68319590c"
 LIFECYCLE_SHA = "a02e65d2bcaea8511403de7672046817c9fef31c5d28407d9b4228b5cdf137ee"
 
 def need(ok, reason):
@@ -34,7 +34,15 @@ def fresh_capture(s, now, day):
     from datetime import datetime
     c=s.get("continuity",{})
     faults=("stale_spots","sequence_gaps","epoch_changes","disconnected_frames","queue_drops",
-            "send_failures","conflicting_duplicates","out_of_order","clock_errors","invalid_counter_rows","run_changes","source_skips")
+            "send_failures","out_of_order","clock_errors","invalid_counter_rows","run_changes","source_skips")
+    # The pinned continuity V2 model explicitly coalesces price changes sharing
+    # the same exchange timestamp. Preserve the raw counters and never claim
+    # strict full-session continuity. Only that exact raw duplicate class is
+    # admissible here; all other continuity faults still fail closed.
+    counts=[c.get(k) for k in ("conflicting_duplicates","duplicates","spots","unique_spots")]
+    if not all(type(v) is int and v>=0 for v in counts):return False
+    conflicts,duplicates,spots,unique=counts
+    if not conflicts<=duplicates<=spots or unique+duplicates>spots:return False
     if not (s.get("session")==day and s.get("status")=="CAPTURING" and s.get("capture_only") is True
             and s.get("observation_only") is True and s.get("execution_enabled") is False
             and s.get("broker_orders_sent") is False and s.get("invalid_frames")==0
