@@ -54,4 +54,33 @@ class Gate(unittest.TestCase):
         self.assertTrue(g.apply(event(ts(6),recovered=True),True,ts(6,1))["recovered"])
         self.assertFalse(g.status()["full_session_verified"])
 
+from deploy_hilega_e08_forward_recovery_v1 import fresh_capture
+
+class FreshCapture(unittest.TestCase):
+    def status(self):
+        return dict(session=DAY,status="CAPTURING",capture_only=True,observation_only=True,
+                    execution_enabled=False,broker_orders_sent=False,invalid_frames=0,
+                    sender={"connected":True},continuity=dict(conflicting_duplicates=379,
+                    duplicates=390,spots=435,unique_spots=45,max_spot_gap_seconds=1,
+                    last_spot_at=ts(6).isoformat(),strict_full_session_continuity=False))
+    def test_actual_same_timestamp_snapshot_shape_is_admissible(self):
+        s=self.status()
+        self.assertTrue(fresh_capture(s,ts(6,1),DAY))
+        self.assertFalse(s["continuity"]["strict_full_session_continuity"])
+        self.assertEqual(s["continuity"]["conflicting_duplicates"],379)
+    def test_other_faults_and_stale_spots_still_fail(self):
+        for k in ("stale_spots","out_of_order","sequence_gaps","queue_drops","clock_errors","send_failures","source_skips","run_changes","epoch_changes","disconnected_frames","invalid_counter_rows"):
+            s=self.status();s["continuity"][k]=1
+            self.assertFalse(fresh_capture(s,ts(6,1),DAY),k)
+        self.assertFalse(fresh_capture(self.status(),ts(6,6),DAY))
+    def test_inconsistent_duplicate_counters_rejected(self):
+        for k,v in (("conflicting_duplicates",391),("duplicates",436),("unique_spots",46),("duplicates",None)):
+            s=self.status();s["continuity"][k]=v
+            self.assertFalse(fresh_capture(s,ts(6,1),DAY),k)
+    def test_no_spots_disconnected_and_zero_validity(self):
+        s=self.status();s["sender"]["connected"]=False
+        self.assertFalse(fresh_capture(s,ts(6,1),DAY))
+        s=self.status();s["invalid_frames"]=1
+        self.assertFalse(fresh_capture(s,ts(6,1),DAY))
+
 if __name__=="__main__":unittest.main()
