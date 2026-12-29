@@ -49,3 +49,22 @@ test('replay, stale session and unavailable feed never show live entry',()=>{
 test('legacy commentary removes scale-out without changing levels',()=>{
  assert.equal(M.cleanLegacyExitCopy('Spot SL 25330 (No Trail on 1 lot; book 50% at +25p on 2 lots) | Target 25400 (15:15 exit).'),'Spot SL 25330 | Target 25400 (15:15 exit).')
 })
+
+test('only verified current open positions make the snapshot secondary',()=>{
+ assert.equal(M.hasRecordedShadowPosition(view()),false)
+ const s={...state,positions:{E:position('E'),F:null},decisions:[{time,observation_id:102,statuses:{E:'ENTRY_MODELED',F:'WAIT'}}]}
+ assert.equal(M.hasRecordedShadowPosition(view({state:s})),true)
+ assert.equal(M.hasRecordedShadowPosition(view({state:s,snap:{...snap,time:day+'T11:06:00+05:30'}})),true)
+ assert.equal(M.hasRecordedShadowPosition(view({state:s,status:'REPLAY'})),false)
+ assert.equal(M.hasRecordedShadowPosition(view({state:{...s,positions:{E:null,F:null}}})),false)
+})
+test('snapshot confidence explains the existing CE/PE classification without upgrading it',()=>{
+ assert.match(M.snapshotConfidenceExplanation('BUY PUT (PE)','MEDIUM CONFIDENCE'),/net OI passed.*Put OI unwinding.*not confirmed/)
+ assert.match(M.snapshotConfidenceExplanation('BUY CALL (CE)','MEDIUM CONFIDENCE'),/Call OI unwinding.*not confirmed/)
+ assert.match(M.snapshotConfidenceExplanation('BUY CALL (CE)','HIGH CONFIDENCE'),/Call OI unwinding confirmed/)
+ assert.match(M.snapshotConfidenceExplanation('BUY PUT (PE)','HIGH CONFIDENCE'),/Put OI unwinding confirmed/)
+ assert.match(M.snapshotConfidenceExplanation('BUY PUT (PE)','HIGH CONFIDENCE'),/not a win probability or entry confirmation/)
+ assert.equal(M.snapshotConfidenceExplanation('NO TRADE / WAIT',null),null)
+ assert.equal(M.snapshotConfidenceExplanation('TRADE NEARING · GET READY','PRE-ALERT'),null)
+ assert.equal(M.snapshotConfidenceExplanation('BUY PUT (PE)','UNKNOWN'),null)
+})
