@@ -67,10 +67,40 @@ class Retry(unittest.TestCase):
         self.pending();self.finish(observed=5).assert_not_called()
         self.assertFalse(self.s["decisions"])
     def test_expired_never_enters(self):
-        self.pending();self.finish(when=46).assert_not_called()
+        self.pending();self.finish(when=61).assert_not_called()
         self.assertEqual(len(self.s["decisions"]),1)
         self.assertIsNone(self.s["decisions"][0]["body"])
         self.assertFalse(any(self.s["positions"].values()))
+    def test_pair_later_than_old_window_but_within_new_window(self):
+        self.pending();self.finish(when=55,observed=49).assert_called_once()
+        d=self.s["decisions"][0]
+        t=d["confirmation_timing"]
+        self.assertEqual(t["window_seconds"],60)
+        self.assertEqual(t["outcome"],"BODY_VERIFIED")
+        self.assertEqual(t["worker_tick_at"],sec(55).isoformat())
+        self.assertEqual(t["decision_evaluated_at"],sec(55).isoformat())
+        self.assertEqual(t["quote_received_at"],sec(49).isoformat())
+        self.assertEqual(t["pending_since"],sec(1).isoformat())
+        self.assertEqual(t["attempts"],2)
+        self.assertEqual(self.s["positions"]["E"]["entry_at"],sec(49).isoformat())
+    def test_exact_sixty_seconds_inclusive(self):
+        self.pending();self.finish(when=60,observed=49).assert_called_once()
+        self.assertIsNotNone(self.s["positions"]["E"])
+    def test_live_clock_expiry_after_recompute(self):
+        self.pending()
+        times=iter([sec(55),sec(61)])
+        self.shadow.decision_clock=lambda:next(times)
+        self.finish(when=55,observed=49).assert_called_once()
+        d=self.s["decisions"][0]
+        self.assertIsNone(d["body"])
+        self.assertEqual(d["confirmation_timing"]["outcome"],"DEADLINE_EXPIRED")
+        self.assertEqual(d["confirmation_timing"]["decision_evaluated_at"],sec(61).isoformat())
+        self.assertFalse(any(self.s["positions"].values()))
+    def test_expiry_records_timing_and_never_retries(self):
+        self.pending();self.finish(when=61).assert_not_called()
+        self.assertEqual(self.s["decisions"][0]["confirmation_timing"]["outcome"],"DEADLINE_EXPIRED")
+        self.confirm(62)
+        self.assertEqual(len(self.s["decisions"]),1)
     def test_backlog_blocks_entry(self):
         self.pending();self.s["cursor"]=14
         with patch.object(sh.svc,"read_source") as read:
