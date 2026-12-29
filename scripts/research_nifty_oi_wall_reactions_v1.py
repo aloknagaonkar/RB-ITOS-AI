@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sqlite3
 import statistics
 import sys
 
