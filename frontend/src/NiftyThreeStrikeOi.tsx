@@ -1,3 +1,4 @@
+import NiftyOiFecShadow from './niftyOiFecShadow'
 import NiftyOiContinuation from './niftyOiContinuation'
 import UnifiedTradeMonitor,{type TradeMonitorView} from './UnifiedTradeMonitor'
 import {shadowStages,cleanLegacyExitCopy,hasRecordedShadowPosition,snapshotConfidenceExplanation,type ShadowStage} from './niftyOiShadowStages'
@@ -392,6 +393,7 @@ export default function NiftyThreeStrikeOi() {
     <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status} stages={stages}/>
     <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
     <UnifiedTradeMonitor endpoint="/api/nifty-three-strike-oi/trades" onView={setMonitorView}/>
+    <NiftyOiFecShadow sessionDate={replayDate}/>
     <NiftyOiContinuation sessionDate={replayDate}/>
     <div className="oi-analysis-grid">
       <section className="panel oi-card">
