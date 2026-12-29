@@ -3,15 +3,20 @@ import logging
 import os
 import time
 from pathlib import Path
-from sqlalchemy.engine import make_url
 from .nifty_three_strike_oi_service_v1 import History, clock, market_open, slot
 
+
+NORMAL_POLL_SECONDS=10
+PENDING_POLL_SECONDS=2
+
+def poll_delay(shadow, now):
+    return PENDING_POLL_SECONDS if shadow.pending is not None and market_open(now) else NORMAL_POLL_SECONDS
 
 def run(engine, history=None, sleep=time.sleep):
     history = history or History()
     captured = None
     from .nifty_oi_row_f_shadow_v1 import Shadow
-    shadow=Shadow()
+    shadow=Shadow(decision_clock=clock)
     state=None
     while True:
         try:
@@ -27,11 +32,12 @@ def run(engine, history=None, sleep=time.sleep):
             shadow.tick(engine,state,clock())
         except Exception:
             logging.warning("Row F shadow unavailable; existing OI service unchanged")
-        sleep(10)
+        sleep(poll_delay(shadow,clock()))
 
 
 def main():
     from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
     from . import storage  # loads existing .env without invoking make_engine/initialize
     _ = storage
     url = os.getenv("DATABASE_URL", "sqlite:///./data/lab.db")
