@@ -14,7 +14,7 @@ import tempfile
 import time
 from datetime import datetime, time as clock
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -156,7 +156,9 @@ class System:
             return json.load(response)
 
     def token_ready(self):
-        # Use the observer's actual token precedence, without exposing it.
+        # Match the observer publisher's .env-first token selection and
+        # supported HTTP client. Do not start a socket or expose credentials.
+        import httpx
         from dotenv import dotenv_values
         supervisor = read(self.repo / "data/live-observation/hilega-strike-observation-v1/service.json")
         pid = int(supervisor["child_pid"])
@@ -165,17 +167,26 @@ class System:
              str(self.repo / "hilega_policy_live/publisher.py").encode() in
              (proc / "cmdline").read_bytes().split(b"\0"), "OBSERVER_IDENTITY_MISMATCH")
         env = dict(x.split(b"=", 1) for x in (proc / "environ").read_bytes().split(b"\0") if b"=" in x)
-        token = env.get(b"UPSTOX_ACCESS_TOKEN", b"").decode() or dotenv_values(self.repo / ".env").get("UPSTOX_ACCESS_TOKEN")
+        token = dotenv_values(self.repo / ".env").get("UPSTOX_ACCESS_TOKEN") or env.get(b"UPSTOX_ACCESS_TOKEN", b"").decode()
         need(bool(token), "UPSTOX_TOKEN_MISSING")
-        request = Request("https://api.upstox.com/v3/feed/market-data-feed/authorize",
-                          headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
-        # Authorization only, never open another WebSocket or log the redirect URL.
         from urllib.parse import urlsplit
-        with urlopen(request, timeout=10) as response:
-            result = json.load(response)
-        uri = urlsplit(result["data"]["authorized_redirect_uri"])
-        need(result["status"] == "success" and uri.scheme == "wss" and bool(uri.hostname),
-             "UPSTOX_TOKEN_AUTHORIZATION_FAILED")
+        try:
+            with httpx.Client(base_url="https://api.upstox.com",
+                              headers={"Authorization": "Bearer " + token,
+                                       "Accept": "application/json"},
+                              timeout=15, follow_redirects=False) as client:
+                response = client.get("/v3/feed/market-data-feed/authorize")
+                need(response.status_code == 200,
+                     "UPSTOX_WS_AUTH_HTTP_" + str(response.status_code))
+                try:
+                    result = response.json()
+                    uri = urlsplit(result["data"]["authorized_redirect_uri"])
+                    valid = result["status"] == "success" and uri.scheme == "wss" and bool(uri.hostname)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    valid = False
+        except httpx.RequestError:
+            raise RuntimeError("UPSTOX_WS_AUTH_TRANSPORT_ERROR") from None
+        need(valid, "UPSTOX_TOKEN_AUTHORIZATION_FAILED")
         return True
 
 
