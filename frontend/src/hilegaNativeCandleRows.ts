@@ -39,3 +39,20 @@ export function nativeDecisionKind(row:Json):Exclude<NativeAuditFilter,'ALL'>{
 export function filterNativeDecisions(rows:Json[],filter:NativeAuditFilter){
   return filter==='ALL'?rows:rows.filter(r=>nativeDecisionKind(r)===filter)
 }
+
+// Presentation-only: retain recorded conditions and their direction. Never
+// calculate a missing gate, reconstruct an entry or infer an E08 exit.
+const records=(v:unknown):Json[]=>Array.isArray(v)?v.filter(x=>x!==null&&typeof x==='object'&&!Array.isArray(x)):[]
+const record=(v:unknown):Json|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Json:null
+export function nativeAuditDetail(row:Json){
+  const evaluations=records(row.wma_gap_checks)
+  const steps=records(row.strategy_steps).filter(s=>typeof s.label==='string')
+  const groups=[{name:'CE · Bullish entry evaluation',steps:[] as Json[]},{name:'PE · Bearish entry evaluation',steps:[] as Json[]},{name:'Exit evaluation',steps:[] as Json[]},{name:'Strategy / other recorded checks',steps:[] as Json[]}]
+  for(const s of steps){
+    const label=s.label as string
+    const i=/^(BULLISH|CE) · /i.test(label)?0:/^(BEARISH|PE) · /i.test(label)?1:/^Exit(?: · | policy | decision|$)/i.test(label)?2:3
+    groups[i].steps.push(s)
+  }
+  return {evaluations,groups,events:records(row.event_details),exit:record(row.exit_validation),stepCount:steps.length,
+    counts:{pass:steps.filter(s=>s.status==='PASS').length,fail:steps.filter(s=>s.status==='FAIL').length,info:steps.filter(s=>s.status!=='PASS'&&s.status!=='FAIL').length}}
+}
