@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import type {FecView} from './niftyOiFecIntegration'
 import './niftyOiContinuation.css'
 
 type RecordValue=Record<string,any>
@@ -11,7 +12,7 @@ const pairs=(x:unknown):[string,any][]=>x&&typeof x==='object'&&!Array.isArray(x
 function Evidence({value}:{value:unknown}){
  return <dl className="oi-cont-evidence">{pairs(value).map(([key,v])=><div key={key}><dt>{word(key)}</dt><dd>{v==null?'—':typeof v==='object'?<pre>{JSON.stringify(v,null,2)}</pre>:typeof v==='number'?fmt(v):String(v)}</dd></div>)}</dl>
 }
-export default function NiftyOiFecShadow({sessionDate}:{sessionDate:string}){
+export default function NiftyOiFecShadow({sessionDate,onView}:{sessionDate:string;onView?:(v:FecView|null)=>void}){
  const [state,setState]=useState<RecordValue|null>(null)
  const [error,setError]=useState('')
  const [variant,setVariant]=useState<string>('OIP-001')
@@ -19,7 +20,7 @@ export default function NiftyOiFecShadow({sessionDate}:{sessionDate:string}){
  const [clock,setClock]=useState(Date.now())
  useEffect(()=>{
    let stopped=false;let timer:ReturnType<typeof setTimeout>;let controller:AbortController
-   setState(null);setError('')
+   setState(null);setError('');onView?.(null)
    async function poll(){
      controller=new AbortController()
      const deadline=setTimeout(()=>controller.abort(),12000)
@@ -28,13 +29,13 @@ export default function NiftyOiFecShadow({sessionDate}:{sessionDate:string}){
        if(!r.ok)throw Error('HTTP '+r.status)
        const s=await r.json()
        if(s.session!==(sessionDate||dayNow())||s.observation_only!==true||s.broker_execution_enabled!==false)throw Error('Session or safety mismatch')
-       if(!stopped){setState(s);setError('')}
-     }catch(e){if(!stopped)setError(e instanceof Error?e.message:'Request failed')}
+       if(!stopped){setState(s);setError('');onView?.(s)}
+     }catch(e){if(!stopped){setError(e instanceof Error?e.message:'Request failed');onView?.(null)}}
      finally{clearTimeout(deadline);if(!stopped){setClock(Date.now());timer=setTimeout(poll,5000)}}
    }
    void poll()
-   return()=>{stopped=true;clearTimeout(timer);controller?.abort()}
- },[sessionDate])
+   return()=>{stopped=true;clearTimeout(timer);controller?.abort();onView?.(null)}
+ },[sessionDate,onView])
  const expected=sessionDate||dayNow()
  const s=state?.session===expected?state:null
  const historical=!!sessionDate
