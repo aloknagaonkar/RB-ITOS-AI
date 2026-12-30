@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.4 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.5 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -217,6 +217,21 @@ ACK4 (second distinct Farsh breakdown) bearish Cricket appears more discriminati
 
 Preserve MP-001-FEC-01 and MP-001-FWD-01 plus all earlier dynamic PCR, FCW, candle consumption, four core patterns, exit and operational work. No live promotion.
 
+### MP-001 combined ACK quality qualification (2026-12-30)
+
+**Status: published, 9 new + 9 qualified baseline + 6 forensic tests passed locally; VM replay pending.** Research release [cec41ec0](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/cec41ec0db968a371baa102c727f3fc830f39c8e). Run all three experiments and fixed horizons in a single read-only replay of the exact 50 verified sessions (48 retrospective, 29/30 December discovery separately), reproducing both V2D and V2C pure-OI runs and coverage before comparison. No detector or live strategy change.
+
+| Task ID | Comparison | Status |
+|---|---|---|
+| MP-001-GATE-01 (ACK4 portion) | Existing fixed-opening-basket bearish Cricket at ACK4 vs no gate; preserve same-attempt ACK5 coverage and original strong sessions. | Code published; VM pending |
+| MP-001-GATE-02 | Fixed broken-wall 3m PE OI decline (any, >=2L, >=5L, >=10L); CE OI addition (any, >=2L, >=5L); PE/CE and Cricket conjunctions. Missing values cannot pass the dependent filter. | Code published; VM pending |
+| MP-001-GATE-03 (sign portion) | Original ACK3 two negative intervals out of three vs same rule AND strictly negative summed comparable 9m net OI. Replay full state machine, not post-hoc stage selection. | Code published; VM pending; magnitude thresholds remain separate |
+| MP-001-HORIZON-01 | Fixed 15/30/60-minute sampled spot MFE/MAE, counts and time to sampled favorable/adverse 20/50-point excursions, explicit invalidation/gap/session-end censoring and complete-only comparison. | Code published; VM pending |
+
+Two re-arm policies × two ACK3 rules × 12 ACK4 overlay configurations = 48 comparisons per cohort. ACK4 overlays describe whether a structural ACK4 event meets the context filter; they do not block or re-arm the structural state machine. ACK5 counts only when its own attempt passed ACK4. First qualifying ACK4 and ACK5 per session are counted independently; preserve all attempts and exact original first-ACK5 strong-case retention (>=100 sampled points before invalidation). Report both discovery days and historical sample separately. Fixed horizons start at recorded evidence availability, not nominal candle time. Outputs are sampled excursions, not hypothetical fills or P&L; 29/30 are not holdout days and thresholds are retrospective hypotheses.
+
+**Outstanding, not superseded:** MP-001-GATE-01 ACK1-only/ACK3-only/both/ACK5 Cricket timing and context comparisons; MP-001-GATE-03 magnitude tests if justified; MP-001-FEC-01 contemporaneous FEC overlap; MP-001-FWD-01 unseen-session validation and observation-only banner. Preserve all dynamic PCR, fixed-wall lifecycle, four core patterns, candle confirmation, portfolio, costs, exits, HILEGA and operational tasks. Update this roadmap with paired VM evidence and lost strong cases before deciding on any promotion.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -250,3 +265,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.2 | 2026-12-30 | Recorded verified-input eight-variant PCR/Cricket comparison; retained pure OI comparators and gate-timing qualification tasks. |
 | 1.3 | 2026-12-30 | Recorded strong/weak MP-001 distribution, two-attempt retention, forensic publication and explicit follow-up task IDs; preserved all previous workstreams. |
 | 1.4 | 2026-12-30 | Recorded completed frozen forensic replay, ACK4 hypotheses, exceptions, missing evidence and fixed-horizon qualification tasks. |
+| 1.5 | 2026-12-30 | Published combined ACK4 Cricket/wall OI, ACK3 net-negative and fixed-horizon research runner; VM comparison pending; retained outstanding gate timing and magnitude work. |
