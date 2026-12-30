@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.0 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 2.1 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -394,6 +394,10 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 
 ## Change log
 
+### MRPE V1 standalone release (2026-12-31)
+
+Published [isolated release 5bb13854](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/5bb13854419ec3265a16318395b431223e30697d) on `feature/nifty-oi-mrpe-forward-v1`. 8 new tests and 60 existing MP-001 tests passed locally; JavaScript syntax and installer shell syntax verified. VM runtime/source pins, install and first fresh boundary tests remain pending. No existing files, runtime states or services changed by this release. Independent service on loopback :8124, own private state outside repo, frozen V2D Pure OI, two attempts, ACK1 cutoff 13:30 IST. Multi-pattern registry currently has MP-001 only; full and compact timeline views, read-only status API. Independent baseline comparator and V2D-A-OR-BASE union, same gate/exit logic on fresh observed samples (not retrospective earliest-pair fills); no historical entries. Existing FEC continues untouched. MRPE-01/02/03 implementation published, VM verification pending; MRPE-04 compact API delivered, existing OI page wiring deferred to protect live application; MRPE-05 discovery pending; MRPE-06 independent shadow candidate implemented, forward validation pending. Separate service deployment requires preflight and outside-session installation. Do not merge or restart existing service to enable; use release installer.
+
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
@@ -407,3 +411,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.8 | 2026-12-30 | Recorded completed MP-001/FEC causal overlap, all-horizon review and ACK3 event differences; optional context hypotheses and pending forward research retained. |
 | 1.9 | 2026-12-31 | Published separate MP-001-assisted FEC admission experiments and baseline-preserving unions; VM results pending. |
 | 2.0 | 2026-12-31 | Recorded 50-session assisted FEC results and scalable MRPE registry/timeline UI requirements; forward and implementation work pending. |
+| 2.1 | 2026-12-31 | Published standalone MRPE and assisted FEC shadow release; VM qualification, existing OI wiring and forward research pending. |
