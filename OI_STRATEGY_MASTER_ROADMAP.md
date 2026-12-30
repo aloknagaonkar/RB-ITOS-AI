@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.6 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.7 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -260,6 +260,19 @@ Historical medians exclude discovery dates 29/30 December. All-cohort strong ret
 
 **Task disposition:** MP-001-GATE-01 ACK4 portion completed retrospectively, remaining early/late Cricket timing pending. MP-001-GATE-02 retrospective comparison completed; keep unfiltered detector plus optional CE-rise context for prospective validation; no mandatory threshold selected. MP-001-GATE-03 sign experiment completed at printed aggregate level; event-level check and optional magnitude tests pending. MP-001-HORIZON-01 30m analysis completed from stdout; 15/60m report review and paired timing/censor checks pending. MP-001-FEC-01 and MP-001-FWD-01 remain pending. Preserve all previously tracked priorities and independent strategy boundaries.
 
+### MP-001 / FEC causal overlap and horizon review (2026-12-30)
+
+**Status: research code published; VM replay pending.** [Release e6c57ba3](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/e6c57ba36edd61d0449043bc273ca0deb9f3c52c); 6 new overlap tests plus 24 existing MP-001 tests passed locally. No live rules changed.
+
+| Task | Deliverable | Status |
+|---|---|---|
+| MP-001-HORIZON-01 | Print existing frozen 15/30/60-minute complete and censored statistics for baseline and key ACK4 contexts; retain full existing quality groups in report. | Runner ready; VM output pending |
+| MP-001-GATE-03 | Reproduce both original and net-negative event/excursion streams against frozen qualified and quality reports; list event-level differences by policy/date. | Runner ready; VM output pending |
+| MP-001-FEC-01 | Run existing independent FEC reconstruction on the exact 50 MP-001 qualified dates; compare prior active ACK1/2/3/4/5 and optional ACK4 CE-rise context at FEC quote-record time, with no changes to FEC admission or exit. | Runner ready; VM output pending |
+| MP-001-FWD-01 | Freeze retrospective context hypotheses; qualify unseen sessions and assess lead times, false alarms, invalidations and sampled exit outcomes. | Pending; requires future session evidence |
+
+Use the exact frozen quality report; revalidate source pins, coverage, baseline detector and both quality variants before overlap comparison. Count simultaneous ACK separately from a strictly earlier warning. Reset context after invalidation, require current expiry and fresh verified MP evidence, and compare active attempts only. Distinguish eligible FEC opportunities from independently admitted modeled entries, closed and unresolved trades. Report closed spot/option points, priced coverage, wins/losses, MFE/MAE and median lead time for context and non-context groups. Report dates with ACK4 but no FEC entry; do not use retrospective ACK5 outcomes to classify earlier FEC entries. Discovery 29/30 December separate from the remaining 48 sessions. The independent historical FEC reconstruction is not the actual live ledger; subgroup results are descriptive, not a counterfactual re-admission backtest, and do not include costs or slippage. All prior roadmap work stays active; no strategy/service changes or broker orders.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -295,3 +308,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.4 | 2026-12-30 | Recorded completed frozen forensic replay, ACK4 hypotheses, exceptions, missing evidence and fixed-horizon qualification tasks. |
 | 1.5 | 2026-12-30 | Published combined ACK4 Cricket/wall OI, ACK3 net-negative and fixed-horizon research runner; VM comparison pending; retained outstanding gate timing and magnitude work. |
 | 1.6 | 2026-12-30 | Recorded combined 50-session ACK quality VM results, strong-case retention, fixed-horizon evidence and remaining qualification tasks; no live rule changes. |
+| 1.7 | 2026-12-30 | Published causal MP-001/FEC overlap, frozen horizon and ACK3 event review; VM results pending; no live changes. |
