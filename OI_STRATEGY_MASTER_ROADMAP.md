@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.1 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.2 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -139,6 +139,27 @@ All variants reproduced 29 December Stage 5 (144.55 points remaining, no invalid
 
 **Blocking data-quality finding:** panel_pcr non-null rows = 0. The original ACK1 condition bypasses PCR when missing, so this is effectively a price/OI-only replay, not evidence of PCR- or Cricket-confirmed performance. The original script also uses reconstructed sampled bars, an at-least-80-bar session gate, provider timestamps without proof of decision-time availability, persistence that can survive gaps, missing OI mapped to zero, and subsequent session low even after invalidation. Do not promote based on this run. Preserve the exact baseline; qualify causal PCR/quote joins with expiry and strike identity, full-session coverage and gap handling, verified timestamp availability, and invalidation-truncated excursion separately. Retest on the same comparable cohort and then unseen sessions. No live strategy changes.
 
+### MP-001 verified-input PCR/Cricket comparison (2026-12-30)
+
+**Status: Backtested (retrospective), not forward validated.** Verified-input research release [27f565a9](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/27f565a9c5507de5b868768fc310b763f026f0d7); 9 new and 19 existing tests passed on VM. Original raw ACK replay remains unchanged. The strict comparison uses verified candle close, causal quote pairs, fixed-contract match checks, gap/identity reset and sampled excursions before invalidation; it is not a like-for-like comparison with the raw 57-session median-to-session-low results.
+
+50 sessions processed, 6,170/6,250 verified boundaries (98.72%), reconstructed PCR on all 6,170 accepted boundaries. Cricket direction hits on 2,251 and comparable four-boundary erosion on 3,266. Discovery days 29/30 December are separated from 48 retrospective historical sessions.
+
+| Policy / confirmation | Stage 4 sessions (48) | Stage 5 sessions (48) | Stage 5 median sampled MFE pts | Stage 5 median sampled MAE pts |
+|---|---:|---:|---:|---:|
+| V2C pure OI | 28 | 24 | 49.17 | 47.72 |
+| V2C PCR | 12 | 10 | 64.23 | 70.50 |
+| V2C Cricket | 13 | 11 | 58.85 | 32.90 |
+| V2C PCR + Cricket | 5 | 5 | 73.00 | 58.75 |
+| V2D pure OI | 24 | 21 | 59.00 | 52.70 |
+| V2D PCR | 12 | 10 | 64.23 | 70.50 |
+| V2D Cricket | 13 | 11 | 58.85 | 32.90 |
+| V2D PCR + Cricket | 5 | 5 | 73.00 | 58.75 |
+
+All eight reached Stage 5 on 29 December; on 30 December pure OI and PCR reached Stage 5 with both policies, while Cricket and combined stopped at Stage 2. The pooled discovery Stage 5 median sampled MFE was 236.62 points for pure/PCR (2 sessions), versus 135.75 for Cricket/combined (1 session). Historical pure V2D gives up three Stage 5 sessions versus V2C (21 vs 24), with a larger conditional median MFE but also higher MAE. The fixed-basket Cricket experiment is selective and lower conditional MAE on the 11 reached sessions; it must not be used as a mandatory gate simply from this comparison. The combined gate has a small sample (5); PCR-only has higher median MAE than MFE. These are separate conditional medians, not a payoff ratio, win rate or P&L.
+
+**Next:** inspect 30 December per-attempt gate timing and opening-basket direction after reclaim; test Cricket as context or at ACK3 only (predeclare rules, retain original 8 variants), paired lost/retained session outcomes, and unseen-day forward qualification. Keep V2D pure OI and V2C pure OI as primary coverage comparators and PCR/Cricket as independent context research. Do not promote to production or trade filter. Reconstructed PCR resolves missing field availability in this verified source, not proof of the exact original raw panel PCR; sampled quotes do not establish executable fills or full intrabar excursion.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -169,3 +190,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
 | 1.1 | 2026-12-30 | Recorded the exploratory 57-session ACK re-arm comparator and PCR/causality qualification blockers. |
+| 1.2 | 2026-12-30 | Recorded verified-input eight-variant PCR/Cricket comparison; retained pure OI comparators and gate-timing qualification tasks. |
