@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.2 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 2.3 | **Baseline date:** 2026-12-31 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -22,7 +22,7 @@ Research promotions: **Research → Backtested → Qualified → Shadow deployed
 | P1 | PAT-01, PAT-02 | Genuine Farsh Bounce / Chhat Rejection | Research; baseline rows deployed |
 | P1 | SIG-01–06 | OI flow, quadrants, distance, technical dependency, G-series | Research |
 | P1 | EXIT-01–04 | Independent exit comparisons | Partial shadow deployment |
-| P2 | MP-001–005 | Market-session recognition, separate from entry rules | MP-001 code published; other patterns proposed |
+| P2 | MP-001–005 | Market-session recognition, separate from entry rules | MP-001 shadow deployed; forward validation pending; other patterns proposed |
 | P2 | VAL-01–05 | Unseen sessions, costs, portfolio, forward validation | Pending / ongoing |
 | Ongoing | OPS-01–05 | Data, audit and recovery readiness; independent E08 | Ongoing |
 
@@ -109,7 +109,7 @@ Entry audit must show strategy, pattern, direction, original wall/strike, expiry
 
 | Code | Name | Status |
 |---|---|---|
-| MP-001 | Bull Trap → Farsh Erosion Cascade | Causal research classifier and read-only runner published; 54 local/regression tests reported passed; historical VM replay and live UI/service qualification pending. |
+| MP-001 | Bull Trap → Farsh Erosion Cascade | V2D PURE_OI historical replay qualified; independent headless shadow and dedicated UI deployed on 8123; unseen-session forward validation pending. |
 | MP-002 | Bear Trap → Chhat Erosion Cascade | Proposed, validate independently rather than mechanically mirroring MP-001. |
 | MP-003 | Sustained bearish trend | Proposed research designation. |
 | MP-004 | Sustained bullish trend | Proposed research designation. |
@@ -355,16 +355,16 @@ V2D-A-OR-BASE strongest historical union by gross and 1/2/4 point sensitivity: 4
 
 ### Market Regime & Pattern Recognition Engine (MRPE) — agreed observation UI requirements (2026-12-31)
 
-**Status: design direction agreed in chat; implementation and runtime qualification pending.** Dedicated Market Regime & Pattern Monitor page plus compact read-only status above existing OI Live 3-Minute Market Commentary; unified monitor may display entry-time context. Existing FEC, CEC, Row E/F/BE30 and HILEGA rules and services unchanged. Register indefinitely many patterns under bearish, bullish, range-bound and transitional/uncertain regimes. Do not force regime from one pattern; allow concurrent active patterns and conflicting evidence. MP-001 is historically researched; proposed MP-002 and later IDs/names are not yet validated, no invented live steps. Dynamic registry supports versioned independent pattern-specific stage count, evidence, invalidation, re-arm, dependencies and validation status. Do not create duplicate shadow trades merely because several patterns qualify.
+**Status: independent observation engine and dedicated 8123 UI deployed; first fresh-session validation and OI page integration pending.** Dedicated Market Regime & Pattern Monitor page plus compact read-only status above existing OI Live 3-Minute Market Commentary; unified monitor may display entry-time context. Existing FEC, CEC, Row E/F/BE30 and HILEGA rules and services unchanged. Register indefinitely many patterns under bearish, bullish, range-bound and transitional/uncertain regimes. Do not force regime from one pattern; allow concurrent active patterns and conflicting evidence. MP-001 is historically researched; proposed MP-002 and later IDs/names are not yet validated, no invented live steps. Dynamic registry supports versioned independent pattern-specific stage count, evidence, invalidation, re-arm, dependencies and validation status. Do not create duplicate shadow trades merely because several patterns qualify.
 
 | Task ID | Deliverable | Status |
 |---|---|---|
-| MRPE-01 | Independent regime/state contract and dynamic pattern registry; uncertainty/conflict/staleness handling | Design pending |
-| MRPE-02 | Reusable per-pattern timeline, green verified steps regardless of direction, amber evaluating, grey pending, red invalidated, blue rearmed; timestamp, evidence, wall, original attempt, audit and invalidations | Design agreed; implementation pending |
-| MRPE-03 | Dedicated read-only Monitor page, active/failed/completed session timeline, pattern details and links; support multiple simultaneous bearish/bullish patterns | Pending |
-| MRPE-04 | Shared read-only status API and compact context in existing OI page plus immutable entry-time attribution; no duplicate calculation or entry-rule changes | Pending |
-| MRPE-05 | Discover other bearish/bullish/range/transitional patterns from evidence, freeze and qualify separately; no fixed cap on registry | Pending |
-| MRPE-06 | Forward qualification of MP-001 observation and assisted FEC in independent shadow state, no broker execution | Pending |
+| MRPE-01 | Independent regime/state contract and dynamic pattern registry; uncertainty/conflict/staleness handling | Deployed for MP-001; multi-pattern actual conflict handling to validate with future registry additions |
+| MRPE-02 | Reusable per-pattern timeline, green verified steps regardless of direction, amber evaluating, grey pending, red invalidated, blue rearmed; timestamp, evidence, wall, original attempt, audit and invalidations | Core timeline deployed; scoped visual refinement published, VM build / visual acceptance pending |
+| MRPE-03 | Dedicated read-only Monitor page, active/failed/completed session timeline, pattern details and links; support multiple simultaneous bearish/bullish patterns | Dedicated 8123 page deployed and screenshot observed; actual multi-pattern session and replay acceptance pending |
+| MRPE-04 | Shared read-only status API and compact context in existing OI page plus immutable entry-time attribution; no duplicate calculation or entry-rule changes | Status API deployed; OI page compact context and immutable attribution pending |
+| MRPE-05 | Discover other bearish/bullish/range/transitional patterns from evidence, freeze and qualify separately; no fixed cap on registry | Pending: MP-002–005 are hypotheses, not deployed detectors |
+| MRPE-06 | Forward qualification of MP-001 observation and assisted FEC in independent shadow state, no broker execution | Baseline and V2D-A-OR-BASE comparators deployed; unseen-session evaluation pending |
 
 Keep roadmap priorities, all pending MP-001 gate/horizon/forward work, dynamic PCR/FCW, four wall patterns, portfolio and operational work. UI design is not a live deployment or strategy qualification.
 
@@ -403,6 +403,12 @@ Published [isolated release 5bb13854](https://github.com/aloknagaonkar/RB-ITOS-A
 
 User confirmed dedicated **Market Regime & Pattern Recognition Engine** page inside Market Lab on existing port 8123 (not an additional UI port or inline OI section). [Revised release 58241322](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/5824132212534977f1a0d9a109de31e156263f44) supersedes the 8124 installer before installation. MRPE now runs headless, publishes a private read-only projection; the API adds only GET /api/nifty-three-strike-oi/mrpe and /market-regime-pattern-recognition, frontend adds the sidebar link and isolated page with session selection, green evidence steps and independent FEC comparison. 16 MRPE tests passed locally; exact archived App and API patch tested; actual VM source pins, frontend build, deployment and fresh session validation remain pending. One controlled hilega-api restart outside market hours is required, no trading worker restarts, no broker execution, no live rule changes. Existing OI context wiring remains pending after forward qualification.
 
+### MRPE deployment receipt and visual refinement (2026-12-31 IST)
+
+User VM reported `MRPE_8123_DEPLOYMENT_PASS` for [27f83f47](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/27f83f472cb5b664faf0ca4e90127238bc2f48f7): 45 tests passed, headless runtime pins and staged frontend build passed, only hilega-api restarted, protected services unchanged, no additional port or broker execution. Screenshot confirms dedicated page and MP-001 (V2D/PURE_OI, maximum two attempts, new ACK1 cutoff 13:30 IST). OUTSIDE_SESSION and zero verified boundaries are not evidence of a live failure or successful forward signal. At this acceptance point, three of six agreed delivery steps complete (independent MRPE, MP-001 policy, dedicated timeline); fourth implemented and deployed (independent assisted-FEC A comparison), but forward qualification pending. Existing OI context wiring and additional market-pattern discovery remain open. Multiple independent future patterns must not be inferred from the existing FEC/CEC strategies.
+
+[Visual-only release c358b879](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/c358b8791dc9499eb5b8006608fc1b96906545c7) refines the dedicated page only: distinct regime colors, responsive KPI cards, readable ACK progress, verified evidence with wall/time/observation ID, invalidation/re-arm display and connected shadow model names. No strategy rules, broker capability, worker source, state files, API routes, existing OI page, or E08 behavior changed. Local Python syntax and 16 MRPE regression checks passed; full VM frontend build, deployment, browser visual acceptance and actual fresh-session evidence remain pending. Installer pins live component/App and package files; only two MRPE frontend sources and hashed assets/index may be installed, with backup, rollback, old assets retained and no service restarts. 
+
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
@@ -418,3 +424,4 @@ User confirmed dedicated **Market Regime & Pattern Recognition Engine** page ins
 | 2.0 | 2026-12-31 | Recorded 50-session assisted FEC results and scalable MRPE registry/timeline UI requirements; forward and implementation work pending. |
 | 2.1 | 2026-12-31 | Published standalone MRPE and assisted FEC shadow release; VM qualification, existing OI wiring and forward research pending. |
 | 2.2 | 2026-12-31 | Replaced uninstalled standalone 8124 interface with dedicated MRPE workspace on 8123, headless worker; VM checks pending. |
+| 2.3 | 2026-12-31 | Recorded successful dedicated 8123 deployment, forward and integration acceptance gaps, and scoped visual refinement release; preserved all original OI workstreams. |
