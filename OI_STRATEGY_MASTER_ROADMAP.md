@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.8 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.9 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -307,6 +307,24 @@ Longer windows have fewer survivors; 60m ACK5 base includes only 13/21 historica
 
 **Disposition:** MP-001-FEC-01 initial retrospective comparison complete; future counterfactual admission/paired overlap and unseen-session evaluation pending. MP-001-HORIZON-01 15/30/60 review complete for reported frozen contexts; censor/paired survival robustness pending. MP-001-GATE-03 exact comparison complete; changed-event attribution and optional magnitude test still pending. MP-001-GATE-01 other stage-specific Cricket tests remain pending. MP-001-FWD-01 freeze unfiltered V2D/V2C and optional prior ACK3 / ACK4 CE-rise classification for independent forward qualification; no mandatory gates, no changes to live FEC or other strategies. All prior roadmap priorities remain unchanged.
 
+### MP-001-assisted early FEC admission research (2026-12-31)
+
+**Status: code published, VM validation pending.** [Release 3346ba17](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/3346ba17def0c539f5cc74cf9c92b58b221f1d40); 11 new and 30 previous tests passed locally. Task MP-001-FEC-02: distinguish earlier independently modeled entries from previously measured FEC context-only subsets. Use the same exact 50 qualified dates, 48 historical excluding 29/30 December discovery. Require frozen MP detector/attempt context and original FEC overlap report to reproduce exactly per session before accepting results.
+
+| Configuration | Prior MP context | Entry changes relative to existing FEC |
+|---|---|---|
+| FEC-BASE | None | Original FEC unchanged |
+| FEC-MP-A | ACK3 | Retain bearish Cricket and ITM PE Short Covering; remove both prior-wall quadrant gates; require pre-wall prior-candle low break |
+| FEC-MP-B | ACK3 | Same as A but no mandatory Cricket; retain directional negative latest matched-basket flow and ITM PE Short Covering |
+| FEC-MP-C | ACK4 + CE OI rise | Fresh real wall or prior-candle low break; no mandatory Cricket; any measured ITM quadrant, not unavailable; no mandatory wall quadrant |
+| FEC-MP-D | ACK5 | Fresh red candle below retested wall, bearish Cricket and ITM PE Short Covering; remove both prior-wall quadrant gates |
+
+For all assisted variants: earlier (strictly prior, not simultaneous), current active MP attempt with valid expiry and fresh verified evidence; PCR PE threshold, negative latest fixed-basket flow, net known, verified red 3m body, live price below trigger within 20 spot points, valid ITM option contract and premium, original time window; unchanged stop reference +20 points and TRAIL40_20 / 15:15 cutoff. These explicit C/D rules are experimental, not existing FEC rules. Both V2D and V2C independently; each assisted-only and OR-BASE union, total 17 shadow configurations including baseline. Union does not guarantee all original entries are admitted: its earlier position can block a later baseline entry; baseline has priority if simultaneous eligibility. All positions independent, no broker execution.
+
+Report modeled spot/premium net, win/loss counts, drawdown, MFE/MAE, stop losses, unresolved and pricing coverage, illustrative fixed 1/2/4 option-point cost scenarios. Compare first admitted position per session versus original baseline, lead seconds, spot difference and option price difference only for identical expiry/contract; not claim same trade or realizable savings. Exact-match closed count, additional-entry and missed-baseline sessions separately. Preserve day-level decisions and trade paths; review discovery dates separately and leave out-of-sample forward qualification pending. No modification of any live strategy, protected service or historical reference ledger. Do not promote based only on retrospective results.
+
+**Tracking:** MP-001-FEC-01 context-only study completed; MP-001-FEC-02 admission experiment prepared and pending VM; MP-001-FWD-01 future unseen-session validation remains pending; original gate timing, ACK3 event attribution, all dynamic PCR/FCW/candle consumption, four patterns, CEC/FEC and HILEGA independent workstreams preserved.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -344,3 +362,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.6 | 2026-12-30 | Recorded combined 50-session ACK quality VM results, strong-case retention, fixed-horizon evidence and remaining qualification tasks; no live rule changes. |
 | 1.7 | 2026-12-30 | Published causal MP-001/FEC overlap, frozen horizon and ACK3 event review; VM results pending; no live changes. |
 | 1.8 | 2026-12-30 | Recorded completed MP-001/FEC causal overlap, all-horizon review and ACK3 event differences; optional context hypotheses and pending forward research retained. |
+| 1.9 | 2026-12-31 | Published separate MP-001-assisted FEC admission experiments and baseline-preserving unions; VM results pending. |
