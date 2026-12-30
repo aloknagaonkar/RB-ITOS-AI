@@ -127,3 +127,13 @@ def fec(session_date: str | None = None):
         return JSONResponse(view(ROOT, session_date), headers={"Cache-Control": "no-store"})
     except ValueError:
         raise HTTPException(422, "Invalid IST session date") from None
+
+
+@router.get("/api/nifty-three-strike-oi/cec")
+def cec(session_date: str | None = None):
+    from .nifty_oi_cec_forward_ui_v1 import view
+    from fastapi.responses import JSONResponse
+    try:
+        return JSONResponse(view(ROOT, session_date), headers={"Cache-Control": "no-store"})
+    except ValueError:
+        raise HTTPException(422, "Invalid IST session date") from None
