@@ -26,3 +26,15 @@ test('closed and unresolved are never confirmed as entries',()=>{
 test('stale replay and unsafe data cannot confirm entry',()=>{
  const x=s();assert.deepEqual(cecStages(x,day,now+60000).map(r=>r.stage),[1,1]);assert.deepEqual(cecStages(x,day,now,true).map(r=>r.stage),[1,1]);x.broker_execution_enabled=true;assert.equal(mergeCecMonitor(base,x,now).active_trades.length,1)
 })
+test('both CEC variants mark fresh and stale independently without fabricating premium',()=>{
+ const x={...s(),age_seconds:5,historical:false},b={...base,lot_size:65}
+ let a=mergeCecMonitor(b,x,now-300000).active_trades.slice(1)
+ assert.deepEqual(a.map(t=>t.unrealized_pnl_inr),[1300,1300])
+ assert.deepEqual(a.map(t=>t.feed_age_seconds),[5,5])
+ a=mergeCecMonitor(b,{...x,age_seconds:26},now).active_trades.slice(1)
+ assert.ok(a.every(t=>t.feed_status==='STALE_SAMPLE'&&t.last_sample_ltp===120&&t.live_ltp===null&&t.unrealized_pnl_inr===null))
+ x.positions['CEC-T60'].last_sample_ltp=null
+ a=mergeCecMonitor(b,x,now).active_trades.slice(1)
+ assert.equal(a[0].unrealized_pnl_inr,null);assert.equal(a[1].unrealized_pnl_inr,1300)
+ assert.equal(mergeCecMonitor(b,{...x,historical:true},now).active_trades[2].live_ltp,null)
+})
