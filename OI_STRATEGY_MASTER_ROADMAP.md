@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.3 | **Baseline date:** 2026-12-31 (IST)  
+**Version:** 2.4 | **Baseline date:** 2026-12-31 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -360,7 +360,7 @@ V2D-A-OR-BASE strongest historical union by gross and 1/2/4 point sensitivity: 4
 | Task ID | Deliverable | Status |
 |---|---|---|
 | MRPE-01 | Independent regime/state contract and dynamic pattern registry; uncertainty/conflict/staleness handling | Deployed for MP-001; multi-pattern actual conflict handling to validate with future registry additions |
-| MRPE-02 | Reusable per-pattern timeline, green verified steps regardless of direction, amber evaluating, grey pending, red invalidated, blue rearmed; timestamp, evidence, wall, original attempt, audit and invalidations | Core timeline deployed; scoped visual refinement published, VM build / visual acceptance pending |
+| MRPE-02 | Reusable per-pattern timeline, green verified steps regardless of direction, amber evaluating, grey pending, red invalidated, blue rearmed; timestamp, evidence, wall, original attempt, audit and invalidations | Core timeline and scoped visual refinement deployed; per-pattern expanders published, VM qualification and fresh-session visual acceptance pending |
 | MRPE-03 | Dedicated read-only Monitor page, active/failed/completed session timeline, pattern details and links; support multiple simultaneous bearish/bullish patterns | Dedicated 8123 page deployed and screenshot observed; actual multi-pattern session and replay acceptance pending |
 | MRPE-04 | Shared read-only status API and compact context in existing OI page plus immutable entry-time attribution; no duplicate calculation or entry-rule changes | Status API deployed; OI page compact context and immutable attribution pending |
 | MRPE-05 | Discover other bearish/bullish/range/transitional patterns from evidence, freeze and qualify separately; no fixed cap on registry | Pending: MP-002–005 are hypotheses, not deployed detectors |
@@ -409,6 +409,10 @@ User VM reported `MRPE_8123_DEPLOYMENT_PASS` for [27f83f47](https://github.com/a
 
 [Visual-only release c358b879](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/c358b8791dc9499eb5b8006608fc1b96906545c7) refines the dedicated page only: distinct regime colors, responsive KPI cards, readable ACK progress, verified evidence with wall/time/observation ID, invalidation/re-arm display and connected shadow model names. No strategy rules, broker capability, worker source, state files, API routes, existing OI page, or E08 behavior changed. Local Python syntax and 16 MRPE regression checks passed; full VM frontend build, deployment, browser visual acceptance and actual fresh-session evidence remain pending. Installer pins live component/App and package files; only two MRPE frontend sources and hashed assets/index may be installed, with backup, rollback, old assets retained and no service restarts. 
 
+### MRPE visual receipt and individual pattern expanders (2026-12-31 IST)
+
+VM reported `MRPE_VISUAL_DEPLOYMENT_PASS` for c358b8791dc9499eb5b8006608fc1b96906545c7: staged frontend build and same-port read-only API health passed, no service restarts, protected services unchanged, old assets retained, no broker execution. User screenshot confirms the updated bearish regime header. [Pattern expander release 4f18134f](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/4f18134f53f59bd1ccbaea1438f011e848a5c5d7) published: independently collapsed-by-default cards with state retained by pattern/session across poll refreshes, always-visible current attempt ACK count and recorded-evidence progress, live detection status, connected shadow models, accessible disclosure buttons, historical/stale indicators and preserved invalidation/re-arm evidence. 5 new presentation tests and 16 existing MRPE regression tests passed locally. New release still requires VM staged TypeScript/Vite build, deployment and browser acceptance; no live strategy changes, no service restart, or broker action required. MRPE-04 integration and MRPE-05 pattern discovery remain pending; MRPE-06 forward validation remains open. All earlier roadmap priorities retained.
+
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
@@ -425,3 +429,4 @@ User VM reported `MRPE_8123_DEPLOYMENT_PASS` for [27f83f47](https://github.com/a
 | 2.1 | 2026-12-31 | Published standalone MRPE and assisted FEC shadow release; VM qualification, existing OI wiring and forward research pending. |
 | 2.2 | 2026-12-31 | Replaced uninstalled standalone 8124 interface with dedicated MRPE workspace on 8123, headless worker; VM checks pending. |
 | 2.3 | 2026-12-31 | Recorded successful dedicated 8123 deployment, forward and integration acceptance gaps, and scoped visual refinement release; preserved all original OI workstreams. |
+| 2.4 | 2026-12-31 | Recorded visual deployment receipt and published per-pattern expanders with live/recorded evidence separation; VM acceptance pending. |
