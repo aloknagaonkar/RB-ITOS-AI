@@ -1,3 +1,5 @@
+import {cecStages,type CecView} from './niftyOiCecIntegration'
+import NiftyOiCecShadow from './niftyOiCecShadow'
 import {fecStage,type FecStage,type FecView} from './niftyOiFecIntegration'
 import NiftyOiFecShadow from './niftyOiFecShadow'
 import NiftyOiContinuation from './niftyOiContinuation'
@@ -101,7 +103,7 @@ function QuadrantOverview({value,decision,status,stages}:{value?:Quadrants;decis
   </section>
 }
 
-function Advisory({value, alt, mode, status, snap, stages, fec}: {value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null; stages:ShadowStage[];fec:FecStage}) {
+function Advisory({value, alt, mode, status, snap, stages, fec, cec}: {value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null; stages:ShadowStage[];fec:FecStage;cec:FecStage[]}) {
   const fb = (() => {
     if (!snap || value?.strike != null) return null
     const s0 = snap.support?.[0], r0 = snap.resistance?.[0]
@@ -124,7 +126,7 @@ function Advisory({value, alt, mode, status, snap, stages, fec}: {value?: Advice
   const pTag = mode==='ITM' ? '1-Step ITM (Primary)' : 'ATM (Primary)'
   const aTag = mode==='ITM' ? 'ATM Alternative' : '1-Step ITM Alternative'
   const strikeHeading = isBuy ? `Stage 3 · ${pTag} (CONFIRM 3-MIN BODY CLOSE)` : isNearing ? `Stage 2 · Pre-stage ${pTag} (WAIT FOR SIGNAL PASS)` : `Stage 1 · Proposed ${pTag} (DO NOT BUY YET)`
-  const hasOpenPosition=(available&&hasRecordedShadowPosition(stages))||fec.stage===4||fec.stage===5
+  const hasOpenPosition=(available&&hasRecordedShadowPosition(stages))||fec.stage===4||fec.stage===5||cec.some(r=>r.stage===4||r.stage===5)
   const confidenceExplanation=snapshotConfidenceExplanation(a.action,a.confidence)
   const proposal=<>
     <small>OI snapshot proposal · not a confirmed entry{mode==='ATM'?' · shadow models use ITM only':''}</small>
@@ -161,7 +163,7 @@ function Advisory({value, alt, mode, status, snap, stages, fec}: {value?: Advice
     <h3>{hasOpenPosition?'Recorded Shadow Positions':'OI Strategy Buy Recommendation'}</h3>
     {<div className="oi-contract" aria-label="Recorded shadow entry status">
       <small>Recorded shadow lifecycle · independent ITM models</small>
-      {[...(available?stages:[]),fec].map(r=><div key={r.name} style={{borderTop:'1px solid #53647755',paddingTop:8,marginTop:6}}>
+      {[...(available?stages:[]),fec,...cec].map(r=><div key={r.name} style={{borderTop:'1px solid #53647755',paddingTop:8,marginTop:6}}>
         <div className="oi-between"><b>{r.name}</b><span className={'oi-pill '+((r.stage===4||r.stage===5)?'oi-positive':r.stage===1?'':'oi-warning')}>STAGE {r.stage} · {r.label}</span></div>
         {r.contract&&<b>{r.contract}</b>}<small>{r.detail}</small>
       </div>)}
@@ -170,7 +172,7 @@ function Advisory({value, alt, mode, status, snap, stages, fec}: {value?: Advice
       <summary style={{cursor:'pointer',color:'#8cddd0'}}>OI snapshot proposal · {isBuy?'Stage 3':isNearing?'Stage 2':'Stage 1'}{a.confidence?' · '+a.confidence:''} · not a new entry</summary>
       <div style={{display:'grid',gap:8,marginTop:10}}>{proposal}</div>
     </details>:proposal}
-    <small>Row E/F: ≤20p wall + PCR (≥0.90 CE / ≤1.15 PE) + 09:30–14:00 IST inclusive + verified 3m body. Row F adds traded ITM Short Covering / Long Unwinding; opposing wall quadrant is display-only. Baseline exits: spot target / SL / 15:15. Independent BE30: arms at +30 favorable spot points; breakeven on return to entry spot. No scale-out or daily SL cap for these shadow variants. FEC: independent pre-Farsh Toota, 40/20 trailing exit. No broker execution.</small>
+    <small>Row E/F: ≤20p wall + PCR (≥0.90 CE / ≤1.15 PE) + 09:30–14:00 IST inclusive + verified 3m body. Row F adds traded ITM Short Covering / Long Unwinding; opposing wall quadrant is display-only. Baseline exits: spot target / SL / 15:15. Independent BE30: arms at +30 favorable spot points; breakeven on return to entry spot. No scale-out or daily SL cap for these shadow variants. FEC: independent pre-Farsh Toota, 40/20 trailing exit. CEC: independent pre-Chhat Toota, SL30/T60 and SL30/40–20 trail. No broker execution.</small>
   </section>
 }
 
@@ -291,6 +293,7 @@ export default function NiftyThreeStrikeOi() {
   const [replayDate,setReplayDate] = useState('')
   const [monitorView,setMonitorView]=useState<TradeMonitorView|null>(null)
   const [fecView,setFecView]=useState<FecView|null>(null)
+  const [cecView,setCecView]=useState<CecView|null>(null)
   const selectedDate=useRef('')
   const [sound,setSound]=useState(false)
   const audio=useRef<AudioContext|null>(null)
@@ -391,11 +394,12 @@ export default function NiftyThreeStrikeOi() {
       <small>Read-only PCR observations · three-minute snapshots · exchange OI publication time unknown · no order execution</small>
     </section>
     {tab==='backtest' ? <BacktestAuditView/> : <>
-    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s} stages={stages} fec={fecStage(fecView,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}),Date.now(),!!replayDate)}/><Walls rows={s?.resistance??[]} support={false}/></div>
+    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s} stages={stages} fec={fecStage(fecView,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}),Date.now(),!!replayDate)} cec={cecStages(cecView,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}),Date.now(),!!replayDate)}/><Walls rows={s?.resistance??[]} support={false}/></div>
     <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status} stages={stages}/>
     <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
     <UnifiedTradeMonitor endpoint="/api/nifty-three-strike-oi/trades" onView={setMonitorView} includeFec/>
     <NiftyOiFecShadow sessionDate={replayDate} onView={setFecView}/>
+    <NiftyOiCecShadow sessionDate={replayDate} onView={setCecView}/>
     <NiftyOiContinuation sessionDate={replayDate}/>
     <div className="oi-analysis-grid">
       <section className="panel oi-card">
