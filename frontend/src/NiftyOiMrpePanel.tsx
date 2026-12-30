@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react'
 import './NiftyOiMrpePanel.css'
+import {patternKey,togglePattern,summarizePattern} from './niftyOiMrpeDisclosure'
 
 type Evidence={time:string;available_at:string;wall:number;spot:number;observation_id:number}
 type Attempt={attempt:number;status:string;invalidation?:{event:string;available_at:string}|null;steps:{stage:number;label:string;evidence:Evidence|null}[]}
@@ -14,6 +15,7 @@ export default function NiftyOiMrpePanel(){
   const [sessionDate,setSessionDate]=useState('')
   const [state,setState]=useState<{date:string;result:Result|null;error:string}>({date:sessionDate,result:null,error:''})
   const [expanded,setExpanded]=useState(true)
+  const [openPatterns,setOpenPatterns]=useState<Set<string>>(()=>new Set())
   useEffect(()=>{
     let running=true,timer:ReturnType<typeof setTimeout>|undefined,ctrl:AbortController|undefined
     async function poll(){
@@ -55,20 +57,37 @@ export default function NiftyOiMrpePanel(){
       </div>
       {groupNames.map(([dir,name,icon])=>{
         const patterns=s?.patterns.filter(p=>p.direction===dir)||[]
+        const detected=patterns.filter(p=>summarizePattern(p,fresh,!!s?.historical).liveDetected).length
         return <section key={dir} className={'mrpe-regime mrpe-regime-'+dir.toLowerCase()} aria-label={name}>
-          <h4><span aria-hidden="true">{icon}</span>{name}</h4>
+          <div className="mrpe-regime-heading"><h4><span aria-hidden="true">{icon}</span>{name}</h4>{patterns.length>0&&<span className={'mrpe-pill '+(detected?'mrpe-positive':'mrpe-muted')}>{fresh?detected+' detected':s?.historical?'Historical record':'No live evidence'}</span>}</div>
           {!patterns.length&&<p className="mrpe-empty">{!s?'Pattern evidence unavailable.':dir==='BEARISH'?'No qualified bearish pattern evidence available.':'No qualified pattern registered in this regime.'}</p>}
           {patterns.map(p=>{
             const attempts=p.attempts.length?p.attempts:[{attempt:1,status:'NOT_STARTED',invalidation:null,steps:p.steps.map((label,i)=>({stage:i+1,label,evidence:null}))}]
             const latest=attempts[attempts.length-1]
-            const count=latest.steps.filter(t=>!!t.evidence).length
+            const summary=summarizePattern(p,fresh,!!s?.historical)
+            const key=patternKey(s?.session||sessionDate,dir,p.id)
+            const isOpen=openPatterns.has(key)
+            const detailsId='mrpe-details-'+encodeURIComponent(key)
+            const toggle=()=>setOpenPatterns(old=>togglePattern(old,key))
             const invalidated=p.attempts.filter(a=>!!a.invalidation).length
-            return <article key={p.id} className="mrpe-pattern">
-              <div className="mrpe-pattern-head">
-                <h5>{p.id} · {p.name}</h5>
-                <span className={'mrpe-pill '+(fresh&&p.active?'mrpe-positive':'mrpe-muted')}>{fresh&&p.active?'ACK '+p.stage+' / '+p.steps.length:count?'Recorded '+count+' / '+p.steps.length:readable(p.state)}</span>
-              </div>
+            return <article key={key} className="mrpe-pattern">
+              <h5><button type="button" className="mrpe-pattern-toggle" aria-expanded={isOpen} aria-controls={detailsId} onClick={toggle}>
+                <span className="mrpe-disclosure-arrow" aria-hidden="true">{isOpen?'▾':'▸'}</span>
+                <span className="mrpe-pattern-title">{p.id} · {p.name}</span>
+                <span className={'mrpe-pill mrpe-'+summary.tone}>{summary.label}</span>
+                <span className="mrpe-ack-count">{!fresh||(!summary.liveDetected&&summary.count>0)?'Recorded ':''}ACK {summary.count}/{summary.total}</span>
+              </button></h5>
               <p className="mrpe-meta">{p.policy} · max {p.max_attempts} attempts · new attempt cutoff {p.new_attempt_cutoff}</p>
+              <div className="mrpe-card-summary">
+                <span>Attempt {summary.attempt} of {p.max_attempts}</span>
+                {summary.rearmed&&<span className="mrpe-pill mrpe-rearm">{fresh?'Re-armed':'Recorded re-arm'}</span>}
+                {invalidated>0&&<span>{invalidated} recorded invalidation{invalidated===1?'':'s'}</span>}
+                {p.id==='MP-001'&&<span>Connected shadow models: FEC baseline / Assisted FEC</span>}
+              </div>
+              <div className="mrpe-ack-progress" aria-label={'Recorded evidence: '+summary.count+' of '+summary.total+' steps'}>
+                {p.steps.map((label,i)=><span key={i} title={'ACK '+(i+1)+' — '+label+(summary.verified.has(i+1)?' · recorded':' · pending')} className={summary.verified.has(i+1)?summary.invalidated?'mrpe-ack-invalidated':summary.liveDetected?'mrpe-ack-verified':'mrpe-ack-recorded':''}/>)}
+              </div>
+              <div id={detailsId} hidden={!isOpen}>
               {attempts.map(a=><section key={a.attempt} className="mrpe-attempt">
                 <div className="mrpe-attempt-heading"><strong>Attempt {a.attempt} of {p.max_attempts}</strong><span className={'mrpe-pill '+(a.invalidation?'mrpe-negative':a.attempt>1&&fresh&&p.active?'mrpe-rearm':'mrpe-muted')}>{a.invalidation?'Invalidated':readable(a.status)}</span></div>
                 {a.steps.map(t=><div key={t.stage} className={'mrpe-step '+(t.evidence?'mrpe-step-confirmed':fresh&&!a.invalidation&&a===latest&&a.steps.find(x=>!x.evidence)===t?'mrpe-step-evaluating':'mrpe-step-pending')}>
@@ -82,6 +101,7 @@ export default function NiftyOiMrpePanel(){
                 <div><small>Connected shadow models</small><strong>FEC baseline / Assisted FEC (V2D-A-OR-BASE)</strong></div>
                 <div><small>Recorded invalidations</small><strong>{invalidated}{invalidated>0&&p.attempts.length>1?' · re-armed':''}</strong></div>
               </div>}
+              </div>
             </article>
           })}
         </section>
