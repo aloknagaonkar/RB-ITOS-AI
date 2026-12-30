@@ -21,7 +21,7 @@ LABEL="Market Regime & Pattern Recognition Engine"
 ROUTE="/market-regime-pattern-recognition"
 UNIT="nifty-oi-mrpe-v1.service"
 API_UNIT="hilega-api.service"
-BASE={API:"fbcdba4b2dbb1013521319d13fcbccbcc066a8a3",APP:"5f8c203d6877fb71bd54765692dc44ef9f8842d4"}
+BASE={API:"fbcdba4b2dbb1013521319d13fcbccbcc066a8a3",APP:"85f5c987336538785721215e975eabea2bb4e044"}
 PINS={
 "scripts/nifty_oi_mrpe_headless_v1.py":"212e574ffeb99f62ada2bda97b5fef1061b38145",
 MODULE:"3f2f378defa16f2facd52f9eac789e516b842b48",
@@ -136,7 +136,10 @@ def install(repo,pkg,apply):
     old_index=blob(repo/"frontend/dist/index.html")
     with tempfile.TemporaryDirectory(prefix="nifty-mrpe-sameport-") as d:
         d=Path(d);stage=d/"frontend";shutil.copytree(repo/"frontend",stage,ignore=shutil.ignore_patterns("node_modules","dist",".git","*.tsbuildinfo"))
-        (stage/"src/App.tsx").write_text(patch_app((repo/APP).read_text()))
+        patched_app=patch_app((repo/APP).read_text())
+        need(hashlib.sha256(patched_app.encode()).hexdigest()=="8edbcbb5e79ce21f0a32b78c200c68049426ca330e65fa81fd6d76ead00447e7","PATCHED_APP_OUTPUT_MISMATCH")
+        print("E08_POLLING_PRESERVATION_PASS",flush=True)
+        (stage/"src/App.tsx").write_text(patched_app)
         shutil.copy2(pkg/COMPONENT,stage/"src/NiftyOiMrpePanel.tsx")
         new_api=d/"api.py";new_api.write_text(patch_api((repo/API).read_text()));compile(new_api.read_text(),API,"exec")
         subprocess.run(["npm","ci","--no-audit","--no-fund"],cwd=stage,check=True)
