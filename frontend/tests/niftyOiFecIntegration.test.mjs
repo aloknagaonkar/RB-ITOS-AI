@@ -60,3 +60,19 @@ test('pending and stale entry decision are not trade confirmations',()=>{
  assert.equal(fecStage(s,day,now).stage,1)
  assert.equal(mergeFecMonitor(base,s,now).active_trades.length,1)
 })
+test('FEC uses server age, monitor lot, and separates stale marks from live data',()=>{
+ const s={...view(),age_seconds:5,historical:false}
+ const b={...base,lot_size:65}
+ const a=mergeFecMonitor(b,s,now-300000).active_trades[1]
+ assert.equal(a.live_ltp,115);assert.equal(a.unrealized_pnl_inr,975)
+ assert.equal(a.feed_age_seconds,5);assert.equal(a.hold_duration_min,10/60)
+ const stale=mergeFecMonitor(b,{...s,age_seconds:26},now).active_trades[1]
+ assert.equal(stale.feed_status,'STALE_SAMPLE');assert.equal(stale.last_sample_ltp,115)
+ assert.equal(stale.last_sample_pnl_inr,975);assert.equal(stale.live_ltp,null)
+ assert.equal(stale.unrealized_pnl_inr,null);assert.equal(stale.distance_to_sl_pts,null)
+ assert.equal(mergeFecMonitor(b,s,now).active_trades[1].live_ltp,115)
+ assert.equal(mergeFecMonitor(base,s,now).active_trades[1].unrealized_pnl_inr,null)
+ const historical=mergeFecMonitor({...b,market_status:'CLOSED'},{...s,historical:true},now).active_trades[1]
+ assert.equal(historical.last_sample_ltp,null);assert.equal(historical.live_ltp,null)
+ assert.equal(mergeFecMonitor(b,view({...p,last_sample_ltp:null}),now).active_trades[1].unrealized_pnl_inr,null)
+})
