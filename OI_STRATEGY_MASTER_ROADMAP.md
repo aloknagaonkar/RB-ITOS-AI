@@ -1,0 +1,150 @@
+# OI Strategy Master Roadmap
+
+**Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
+**Version:** 1.0 | **Baseline date:** 2026-12-30 (IST)  
+**Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
+
+## 1. Objective and boundaries
+
+Consolidate the OI research into two reversal patterns and two continuation patterns. Establish the wall and its approach direction before attributing a trade. Keep HILEGA E08 independent of the OI strategies. Preserve original Row E, Row F and Row F BE30 as reference models; keep FEC and CEC independent until new variants are qualified. Never overwrite historical ledgers or infer trades from an unconfirmed snapshot.
+
+Research promotions: **Research → Backtested → Qualified → Shadow deployed → Forward validated**. A successful deployment or unit test is not proof of historical profitability or forward validity. Status below reflects the project discussion and reported deployment/research output as of the baseline date, not a fresh VM audit.
+
+## 2. Priority and dependency order
+
+| Priority | Workstream | Deliverable | Status |
+|---|---|---|---|
+| P0 | DATA-01, DATA-02 | Dynamic PCR vs fixed basket, ATM hysteresis | Research / shadow comparison pending |
+| P0 | WALL-01–04 | Fixed-wall lifecycle and FCW-D15/D20 qualification | Historical candidate |
+| P0 | COMB-01 | Dynamic PCR × FCW controlled comparison | Pending |
+| P0 | DATA-03 | Candle/PCR consumption reliability | Partial fix deployed; root cause validation open |
+| P1 | PAT-03, PAT-04 | Farsh Toota / Chhat Toota, including retest | Research |
+| P1 | PAT-01, PAT-02 | Genuine Farsh Bounce / Chhat Rejection | Research; baseline rows deployed |
+| P1 | SIG-01–06 | OI flow, quadrants, distance, technical dependency, G-series | Research |
+| P1 | EXIT-01–04 | Independent exit comparisons | Partial shadow deployment |
+| P2 | MP-001–005 | Market-session recognition, separate from entry rules | MP-001 code published; other patterns proposed |
+| P2 | VAL-01–05 | Unseen sessions, costs, portfolio, forward validation | Pending / ongoing |
+| Ongoing | OPS-01–05 | Data, audit and recovery readiness; independent E08 | Ongoing |
+
+P0 data and wall work can proceed in parallel; combine only after individual comparators are reproducible. Keep observation-only safety throughout.
+
+## 3. Data foundation
+
+| ID | Improvement | Status / next evidence |
+|---|---|---|
+| DATA-01 | Dynamic PCR basket vs opening/locked basket | Compare identical causal decision boundaries, opening anchor and expiry; preserve the existing locked display semantics until separately reviewed. |
+| DATA-02 | ATM hysteresis (15 and 20 spot points as research thresholds) | Compare no hysteresis vs each threshold; measure basket switches, stale coverage, trade changes and drawdown. |
+| DATA-03 | Candle/PCR confirmation consumption | 45→60 s window, 2 s pending polling, 10 s normal polling and timing telemetry were deployed. Verify same-slot retry consumption, actual worker evaluation and commit timestamps, not just pair arrival. |
+| DATA-04 | Freshness, missing data, exact evidence | Fail closed on stale/missing candle, quote, strike, expiry or OI; missing is not zero. Keep exchange time, receipt, persistence and evaluation timestamps distinct. |
+| DATA-05 | Fixed-strike vs moving-basket OI | Attribute flow only over comparable strikes and expiry; do not confuse basket membership changes with OI changes. |
+
+**Open DATA-03 incident:** The original investigation identified 23 missed confirmations on 29 December. On 29 December at 15:03 IST, the first observed candle/PCR pair was ready around 36.76 s after the boundary but the worker expired its 60 s window (14 attempts); processing/commit evidence was insufficient to prove the cause. At 15:06 a body was verified (12 attempts). Increasing the window alone is not proof of resolution. Correlate all misses with arrival, read, retry, decision and commit.
+
+## 4. Wall intelligence
+
+| ID | Improvement | Status / next evidence |
+|---|---|---|
+| WALL-01 | Fixed-wall lifecycle | Historical research; maintain immutable wall identity (strike, expiry, establishment timestamp and side), independent of current dynamic wall selection. |
+| WALL-02 | FCW_D15_2 | Strong reported 50-session modeled candidate; freeze exact researched implementation/configuration before qualification. |
+| WALL-03 | FCW_D20_2 | Alternative reported candidate; compare independently with D15 and baseline; do not infer exact parameters from the name. |
+| WALL-04 | Approach direction, wall persistence and strength | Verify actual historical approach from above/below, OI persistence at the same contracts, first test/retest and role transition. A price merely rising to a strike does not establish a Farsh Bounce. Distinguish fresh, tested, broken, retested, flipped and invalidated walls. |
+
+A broken Chhat can become Farsh only after evidence of acceptance/retest from above; a broken Farsh can become Chhat only after evidence from below. Keep uncertain transitions explicitly unclassified. The legacy dynamic wall label is not a substitute for the original entry wall.
+
+**Reported research reference (50 sessions; not independently rerun for this document):** FCW candidates were reported to improve modeled BASE_E from INR 7,884.50 to INR 33,933.25 (about +330%) and BASE_F from INR 3,900 to INR 23,728.25 (about +508%). Reported maximum drawdown declined from INR 9,548.50 to INR 7,146.75 / 7,185.75. These are user-reported aggregate modeled results, not live returns; confirm exact per-variant attribution, costs, sample and drawdown definitions against the source report. Do not assume dynamic PCR and FCW improvements add together.
+
+### COMB-01: controlled comparator matrix
+
+Run on exactly the same qualified session set, source evidence, exit rules, expiry and cost assumptions. Repeat independently for E, F and BE30.
+
+| Variant | PCR basket | Wall filter |
+|---|---|---|
+| A | Existing baseline | Existing baseline |
+| B | Dynamic | Existing baseline |
+| C | Existing baseline | FCW_D15_2 |
+| D | Existing baseline | FCW_D20_2 |
+| E | Dynamic | FCW_D15_2 |
+| F | Dynamic | FCW_D20_2 |
+
+Report net modeled P&L, gross P&L, trade count, win/loss distribution, drawdown, missing decisions, removed winners/losers, new trades and paired trade attribution. Verify baseline reconciliation before interpreting differences. Treat BE30 as a separate comparison, not an inferred result.
+
+## 5. Four core market patterns
+
+| ID | Pattern | Classification / research objective | Existing mapping |
+|---|---|---|---|
+| PAT-01 | Farsh Bounce (bullish reversal) | Established support approached from above; test and bullish rejection/hold. A mere upward crossing is not a bounce. | Row E/F/BE30 |
+| PAT-02 | Chhat Rejection (bearish reversal) | Established resistance approached from below; test and bearish rejection. A mere downward crossing is not a rejection. | Row E/F/BE30 |
+| PAT-03 | Farsh Toota (bearish continuation) | Established support breaks from above, with separate breakdown and retest variants. Early erosion is its own signal, not a confirmed break. | OIP-001 FEC (Pre-Farsh Toota) shadow deployed; confirmed break/retest research pending |
+| PAT-04 | Chhat Toota (bullish continuation) | Established resistance breaks from below, with separate breakout and retest variants. Early erosion is its own signal, not a confirmed break. | OIP-002A CEC-T60 / CEC-TR40 (Pre-Chhat Toota) shadow deployed; confirmed break/retest research pending |
+
+Research opening context, the original wall, price approach, candle body and close, wall-specific OI change, cricket, PCR and option quadrant separately. Record all gate results and reasons, not just first rejection. Do not promote a retest, reversal or breakout label without original wall and direction evidence.
+
+Preserve OIP-001E / OIP-002E early experimental designations as research only unless separately qualified. Assess FEC/CEC against fixed-wall and dynamic-PCR candidates separately; compatibility is not established.
+
+## 6. Signal optimization
+
+| ID | Work | Research rule |
+|---|---|---|
+| SIG-01 | Cricket score | Keep current 1/4/6 scoring as the baseline; use comparable-basket change in difference. No silent redefinition. |
+| SIG-02 | PCR directional thresholds | Baseline CE ≥0.90 and PE ≤1.15; retain until controlled comparisons support a change. |
+| SIG-03 | Wall distance | Compare 20 / 30 / 40 / 50 points with a causal pattern filter; qualify reversal and continuation separately. |
+| SIG-04 | ITM quadrant | Test Long Buildup, Short Buildup, Short Covering and Long Unwinding by pattern, side and selected contract. Current Row F uses qualifying traded-ITM Short Covering / Long Unwinding; opposing-wall quadrant is display context. Test PE Long Buildup on breakdowns independently. |
+| SIG-05 | Directional OI flow vs cumulative net OI | Research consecutive directional OI changes, same-strike flow and cumulative sign as separate gates. |
+| SIG-06 | Pure OI vs EMA/RSI-assisted variants | Compare without indicators vs predeclared EMA/RSI filters and consolidate G3/G4/G5 experimental and G6–G8 findings into core patterns. G8 forward observer was reported deployed; do not equate that with a qualified strategy. |
+
+**29 December motivating evidence:** Cricket was bearish at 10:15 IST while cumulative net OI was +329.79 lakh; by 10:30 it was +23.18 lakh and at 10:33 it was −26.40 lakh. G4 rejected earlier boundaries on net OI confirmation. Test whether directional deterioration helps without hindsight or merely removing safeguards.
+
+## 7. Entry and exit management
+
+| ID | Baseline / experiment | Status |
+|---|---|---|
+| EXIT-01 | Row E/F original spot target, stop-loss and 15:15 session exit; entry window 09:30–14:00 IST | Preserve recorded baseline; compare FCW variants independently. |
+| EXIT-02 | Row F BE30: arm after 30 favorable spot points, then breakeven on return | Existing shadow; separate FCW-D15/D20 and combined variants. |
+| EXIT-03 | FEC 40/20 trailing exit; CEC-T60 fixed 60-point target and CEC-TR40 trailing variant | Existing shadow variants; verify exact exit contract against pinned code. |
+| EXIT-04 | Fixed targets vs trailing vs breakeven; optional trailing target experiment | Research; same modeled entry and causal quote path, no assumed fill. Keep single-entry per independent model; do not add scale-out or daily SL cap silently. |
+
+Entry audit must show strategy, pattern, direction, original wall/strike, expiry, selected ITM contract, candle/quote evidence, actual observation and decision timestamps, and gate results. Exit audit must show original stop/target, trail state, peak favorable/adverse excursion, exit reason/time/price and pricing availability. Distinguish NIFTY spot points from option-premium points and INR. Unpriced trades are unresolved, not zero P&L.
+
+## 8. Session-pattern recognition (independent context)
+
+| Code | Name | Status |
+|---|---|---|
+| MP-001 | Bull Trap → Farsh Erosion Cascade | Causal research classifier and read-only runner published; 54 local/regression tests reported passed; historical VM replay and live UI/service qualification pending. |
+| MP-002 | Bear Trap → Chhat Erosion Cascade | Proposed, validate independently rather than mechanically mirroring MP-001. |
+| MP-003 | Sustained bearish trend | Proposed research designation. |
+| MP-004 | Sustained bullish trend | Proposed research designation. |
+| MP-005 | Range-bound / choppy session | Proposed research designation. |
+
+MP-001 stages: scanning → bullish expansion → bull trap → bearish transition → cascade forming → cascade confirmed → exhaustion. Classify using only information available at the decision time, with explicit gap/expiry invalidation. Retrospective session shapes are descriptive labels, not live trading signals. Compare cohorts and the original four patterns before any use as an entry filter.
+
+MP-001 research release: [b0a8e630289cb51a4230a4edf7beb4fe73e9867a](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/b0a8e630289cb51a4230a4edf7beb4fe73e9867a).
+
+## 9. Validation and promotion criteria
+
+- **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
+- **VAL-02 — Causality:** freeze model and parameters, separate development, discovery days and untouched validation sessions. No lookahead, reconstructed live fills, retrospective wall relabeling, or tuning against the final holdout. Record all attempted decisions.
+- **VAL-03 — Costs and robustness:** model applicable fees, bid/ask spread, slippage and quote availability; compare multiple conservative assumptions. Report net/gross P&L, drawdown, MAE/MFE, win/loss counts and uncertain pricing. Report failure modes and results by date, expiry and market regime.
+- **VAL-04 — Combined portfolio:** model overlapping exposure across E/F/BE30, FEC/CEC, qualified variants and HILEGA separately; do not sum mutually overlapping shadow P&L as realizable portfolio P&L. Test exposure/drawdown with explicit position and correlation constraints as research.
+- **VAL-05 — Forward validation:** qualify multiple fresh sessions, including restart/gap cases and closed/unresolved decisions; verify original wall, signal, entry and exit against append-only evidence. Require approved thresholds and reproducible reports before advancing.
+
+## 10. Operational reliability and safety
+
+| ID | Item | Required verification |
+|---|---|---|
+| OPS-01 | Premarket warmup, authorization and current-session readiness | Reboot checks, timer/linger, source freshness and session-specific status; no false ready from yesterday's records. |
+| OPS-02 | HILEGA E08 independent 20/20 audit | Preserve independent capture, native strategy boundaries, full-session vs forward-only coverage and observation-only flags. Do not change HILEGA with OI releases. |
+| OPS-03 | Native source-version compatibility and journal continuity | Preserve cursor and journal identity; fail closed on version mismatch; verify no historical signal regeneration. Lifecycle reference package integrity mismatch remains a separate reconciliation task unless verified resolved. |
+| OPS-04 | UI attribution and live telemetry | Distinguish snapshot/proposal, confirmed shadow entry, active, closed and stale; keep original wall and trade explanation; show last-known values as stale rather than inventing prices. |
+| OPS-05 | Isolation and rollback | Source pins, immutable release, regression tests, backup and post-deploy health. No protected service restart, ledger mutation or broker execution as part of research. Any later approved deployment must explicitly document affected services. |
+
+## 11. Tracking discipline
+
+Every update must include task ID, exact configuration/version, status, code commit, replay report identifier (no credentials/private paths), sample/exclusions, quantitative results, safety checks, known limitations and next action. Do not mark a task Forward validated just because a deployment succeeds. Keep this document current as evidence arrives; do not replace historical reports or rename variants to mask changes.
+
+Next action: qualify the dynamic-basket and FCW candidates individually, run COMB-01, close the candle-consumption evidence gap, and then qualify the four core patterns. Keep MP-001 research independent and continue collecting forward observations without changing the baseline.
+
+## Change log
+
+| Version | Date (IST) | Change |
+|---|---|---|
+| 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
