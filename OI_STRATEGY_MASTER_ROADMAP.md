@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.5 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.6 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -232,6 +232,34 @@ Two re-arm policies × two ACK3 rules × 12 ACK4 overlay configurations = 48 com
 
 **Outstanding, not superseded:** MP-001-GATE-01 ACK1-only/ACK3-only/both/ACK5 Cricket timing and context comparisons; MP-001-GATE-03 magnitude tests if justified; MP-001-FEC-01 contemporaneous FEC overlap; MP-001-FWD-01 unseen-session validation and observation-only banner. Preserve all dynamic PCR, fixed-wall lifecycle, four core patterns, candle confirmation, portfolio, costs, exits, HILEGA and operational tasks. Update this roadmap with paired VM evidence and lost strong cases before deciding on any promotion.
 
+### MP-001 combined ACK quality results (2026-12-30)
+
+**Status: retrospective VM replay complete, no live promotion.** Release cec41ec0db968a371baa102c727f3fc830f39c8e; report identifier nifty-mp001-ack-quality-20261230-173059. 24 regression tests passed, runtime pins passed, 50 sessions processed; READ_ONLY_MP001_ACK_QUALITY_COMPLETE observed. All 48 configurations per cohort reported. Verified frozen baseline replay for both policies. All 72 paired 30-minute printed aggregate comparisons across the three cohorts were identical between original ACK3 and net-negative ACK3. This does not establish identical event-level timelines or 15/60-minute results (not present in supplied stdout).
+
+| V2D ACK4 context | ACK4 sessions (50) | ACK5 sessions (50) | Exact strong ACK5s retained (7) | Historical ACK4 30m complete MFE/MAE (n) | Historical ACK5 30m complete MFE/MAE (n) |
+|---|---:|---:|---:|---|---|
+| None | 26 | 23 | 7 | 27.35/26.10 (20) | 18.10/28.18 (18) |
+| Bearish Cricket | 13 | 10 | 6 | 29.40/21.65 (9) | 18.60/28.95 (7) |
+| PE OI fall | 18 | 15 | 6 | 7.35/31.25 (14) | 14.55/29.25 (11) |
+| PE OI fall >=2L | 12 | 10 | 5 | 24.10/19.42 (8) | 28.65/30.20 (7) |
+| PE OI fall >=5L | 9 | 7 | 4 | 24.10/19.42 (6) | 28.65/30.20 (5) |
+| PE OI fall >=10L | 5 | 4 | 3 | 24.10/19.42 (2) | 18.90/15.10 (2) |
+| CE OI rise | 23 | 20 | 7 | 27.30/25.85 (17) | 17.60/28.95 (15) |
+| CE OI rise >=2L | 16 | 13 | 6 | 32.25/17.20 (11) | 28.65/28.95 (9) |
+| CE OI rise >=5L | 9 | 6 | 3 | 24.10/19.42 (6) | 11.82/32.05 (4) |
+| PE fall + CE rise | 17 | 14 | 6 | 9.10/29.30 (13) | 21.60/28.80 (10) |
+| Cricket + PE fall (with or without CE rise) | 10 | 7 | 5 | 18.80/21.65 (7) | 14.55/27.40 (5) |
+
+Historical medians exclude discovery dates 29/30 December. All-cohort strong retention refers to exact original first ACK5 with active-attempt sampled MFE >=100, not guaranteed profit or 30-minute success. V2C baseline 30 ACK4/26 ACK5 (all 50), 7/7 strong; any CE rise 27/23, 7/7; CE rise >=2L 18/14, 6/7. V2C historical 30m complete ACK4 MFE/MAE improves from 27.40/25.85 (23) to 34.30/9.45 (13) under >=2L CE addition, but ACK5 complete 30m MAE changes from 27.40 (19) to 27.75 (10). Conditional medians are not paired treatment effects.
+
+- ACK3 net-negative sign: no incremental benefit in displayed aggregate comparisons; keep original rule frozen. Inspect exact per-event decisions and 15/60m summary before asserting complete equivalence. Magnitude tests remain separate.
+- ACK4 any CE OI increase: only nontrivial tested overlay retaining all seven exact strong cases in both policies. Removes three ACK5 sessions per policy, but historical complete ACK5 median MFE decreases and MAE increases slightly in V2D. Retain as optional quality context, not mandatory gate.
+- ACK4 >=2L CE addition: selective research candidate, improved 30m ACK4 conditional medians, but loses 11 November (179.75 MFE). Cricket loses 23 October (105.20); any PE fall loses 23 November (242.45); >=5L PE erosion also loses 30 December (337.50). Neither conjunction nor stricter magnitude qualifies as mandatory.
+- Both discovery dates passed Cricket, any PE fall, >=2L PE fall, any CE rise and >=2L CE rise in both policies; >=5L PE fall/CE rise excluded 30 December. On those two days baseline pooled complete 30m ACK5 median MFE/MAE = 40.85/0.67 points; long-horizon moves are not captured by a 30m measure.
+- Fixed horizon baseline historical V2D ACK5: 18 complete, 2 invalidated, 1 session/data end; 21 observed. Keep censored outcomes separate, compare same-event paired outcomes, and review 15/60-minute report and actual per-attempt weak-case retention before claiming quality improvement. No transaction costs/slippage, fills or causal trading edge demonstrated.
+
+**Task disposition:** MP-001-GATE-01 ACK4 portion completed retrospectively, remaining early/late Cricket timing pending. MP-001-GATE-02 retrospective comparison completed; keep unfiltered detector plus optional CE-rise context for prospective validation; no mandatory threshold selected. MP-001-GATE-03 sign experiment completed at printed aggregate level; event-level check and optional magnitude tests pending. MP-001-HORIZON-01 30m analysis completed from stdout; 15/60m report review and paired timing/censor checks pending. MP-001-FEC-01 and MP-001-FWD-01 remain pending. Preserve all previously tracked priorities and independent strategy boundaries.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -266,3 +294,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.3 | 2026-12-30 | Recorded strong/weak MP-001 distribution, two-attempt retention, forensic publication and explicit follow-up task IDs; preserved all previous workstreams. |
 | 1.4 | 2026-12-30 | Recorded completed frozen forensic replay, ACK4 hypotheses, exceptions, missing evidence and fixed-horizon qualification tasks. |
 | 1.5 | 2026-12-30 | Published combined ACK4 Cricket/wall OI, ACK3 net-negative and fixed-horizon research runner; VM comparison pending; retained outstanding gate timing and magnitude work. |
+| 1.6 | 2026-12-30 | Recorded combined 50-session ACK quality VM results, strong-case retention, fixed-horizon evidence and remaining qualification tasks; no live rule changes. |
