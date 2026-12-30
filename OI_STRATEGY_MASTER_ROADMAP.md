@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.9 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 2.0 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -325,6 +325,49 @@ Report modeled spot/premium net, win/loss counts, drawdown, MFE/MAE, stop losses
 
 **Tracking:** MP-001-FEC-01 context-only study completed; MP-001-FEC-02 admission experiment prepared and pending VM; MP-001-FWD-01 future unseen-session validation remains pending; original gate timing, ACK3 event attribution, all dynamic PCR/FCW/candle consumption, four patterns, CEC/FEC and HILEGA independent workstreams preserved.
 
+### MP-001 assisted early FEC results (2026-12-31 IST)
+
+**Status: 50-session VM replay complete; not forward qualified.** Release 3346ba17def0c539f5cc74cf9c92b58b221f1d40, report identifier nifty-mp001-fec-early-20261230-184100. Completion marker observed, all 50 daily reports plus summary present; frozen FEC baseline matches prior overlap. All 17 configurations evaluated, discovery 29/30 December separate. The following are sampled modeled option premium points, not INR or actual fills. Cost sensitivity 2 points per completed trade is illustrative.
+
+| Model | All trades | All option points | All option DD | Historical trades (48 sessions) | Historical option points | Historical 2pt cost net |
+|---|---:|---:|---:|---:|---:|---:|
+| FEC-BASE | 41 | 564.50 | 111.10 | 37 | 380.05 | 306.05 |
+| V2D-A | 18 | 391.75 | 27.40 | 14 | 206.05 | 178.05 |
+| V2D-A-OR-BASE | 45 | 635.05 | 93.25 | 41 | 432.55 | 350.55 |
+| V2D-B | 29 | 416.15 | 60.65 | 24 | 186.80 | 138.80 |
+| V2D-B-OR-BASE | 56 | 659.45 | 153.40 | 51 | 413.30 | 311.30 |
+| V2D-C | 35 | 210.85 | 95.50 | 29 | 32.55 | -25.45 |
+| V2D-C-OR-BASE | 69 | 602.75 | 161.30 | 62 | 373.55 | 249.55 |
+| V2D-D | 1 | 30.15 | 0 | 1 | 30.15 | 28.15 |
+| V2D-D-OR-BASE | 41 | 579.15 | 111.10 | 37 | 394.70 | 320.70 |
+| V2C-A | 21 | 501.95 | 27.40 | 17 | 316.25 | 282.25 |
+| V2C-A-OR-BASE | 46 | 617.05 | 111.25 | 42 | 414.55 | 330.55 |
+| V2C-B | 34 | 449.75 | 43.00 | 29 | 220.40 | 162.40 |
+| V2C-B-OR-BASE | 59 | 564.85 | 171.40 | 54 | 318.70 | 210.70 |
+| V2C-C | 42 | 326.55 | 108.90 | 36 | 148.25 | 76.25 |
+| V2C-C-OR-BASE | 74 | 590.25 | 202.15 | 67 | 361.05 | 227.05 |
+| V2C-D | 1 | 30.15 | 0 | 1 | 30.15 | 28.15 |
+| V2C-D-OR-BASE | 41 | 579.15 | 111.10 | 37 | 394.70 | 320.70 |
+
+V2D-A-OR-BASE strongest historical union by gross and 1/2/4 point sensitivity: 41 trades, 25 spot wins/16 losses, +432.55 premium vs +380.05 baseline (+52.50), DD 93.25 vs 111.10, spot DD 151.95 vs 172.85; 2pt cost +350.55 vs +306.05, 4pt cost +268.55 vs +232.05. All 50: 45 trades, 29/16 spot wins/losses, +635.05 premium, +883.50 spot; 6 assisted entries, 39 exact baseline closed matches, no missed baseline *sessions* (two baseline entries displaced). Earlier first entry only Dec 9 (~3.07min, +4.4 spot price difference, same contract premium 7.05 lower); no earlier first entry on 29/30 Dec. V2D-B-OR-BASE highest full-cohort gross but historical 2pt net only +5.25 over baseline, 4pt net below baseline (-22.75), with higher drawdown. Earlier first entry Dec 9 (~66.12min, same-contract premium 15.30 lower) and Dec 30 (~18.05min, 52.25 higher spot, different contract; no comparable premium saving). Full B union 56 trades, 33/23, +659.45 premium; 23 stop losses vs 15 baseline. V2C-A standalone has 17/21 all-cohort spot wins, DD 27.40, but misses 13 baseline sessions and lower total premium; selective comparison not replacement.
+
+**Disposition:** MP-001-FEC-02 retrospective comparison completed. Freeze V2D-A-OR-BASE as primary independent forward research candidate, V2D-B-OR-BASE exploratory only, V2C-A selective comparator. No live promotion; repeat forward on unseen sessions. The earliest-entry benefit is rare (A one and B two earlier first-entry sessions), not the previous 36-minute median elapsed ACK3 context. Compare exact displaced entries and discovery-day timelines from per-day report, evaluate quote spread/cost/slippage and paired session outcomes; do not claim consistent earlier entry or actual profit. Preserve original FEC. Other pending tasks unchanged.
+
+### Market Regime & Pattern Recognition Engine (MRPE) — agreed observation UI requirements (2026-12-31)
+
+**Status: design direction agreed in chat; implementation and runtime qualification pending.** Dedicated Market Regime & Pattern Monitor page plus compact read-only status above existing OI Live 3-Minute Market Commentary; unified monitor may display entry-time context. Existing FEC, CEC, Row E/F/BE30 and HILEGA rules and services unchanged. Register indefinitely many patterns under bearish, bullish, range-bound and transitional/uncertain regimes. Do not force regime from one pattern; allow concurrent active patterns and conflicting evidence. MP-001 is historically researched; proposed MP-002 and later IDs/names are not yet validated, no invented live steps. Dynamic registry supports versioned independent pattern-specific stage count, evidence, invalidation, re-arm, dependencies and validation status. Do not create duplicate shadow trades merely because several patterns qualify.
+
+| Task ID | Deliverable | Status |
+|---|---|---|
+| MRPE-01 | Independent regime/state contract and dynamic pattern registry; uncertainty/conflict/staleness handling | Design pending |
+| MRPE-02 | Reusable per-pattern timeline, green verified steps regardless of direction, amber evaluating, grey pending, red invalidated, blue rearmed; timestamp, evidence, wall, original attempt, audit and invalidations | Design agreed; implementation pending |
+| MRPE-03 | Dedicated read-only Monitor page, active/failed/completed session timeline, pattern details and links; support multiple simultaneous bearish/bullish patterns | Pending |
+| MRPE-04 | Shared read-only status API and compact context in existing OI page plus immutable entry-time attribution; no duplicate calculation or entry-rule changes | Pending |
+| MRPE-05 | Discover other bearish/bullish/range/transitional patterns from evidence, freeze and qualify separately; no fixed cap on registry | Pending |
+| MRPE-06 | Forward qualification of MP-001 observation and assisted FEC in independent shadow state, no broker execution | Pending |
+
+Keep roadmap priorities, all pending MP-001 gate/horizon/forward work, dynamic PCR/FCW, four wall patterns, portfolio and operational work. UI design is not a live deployment or strategy qualification.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -363,3 +406,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.7 | 2026-12-30 | Published causal MP-001/FEC overlap, frozen horizon and ACK3 event review; VM results pending; no live changes. |
 | 1.8 | 2026-12-30 | Recorded completed MP-001/FEC causal overlap, all-horizon review and ACK3 event differences; optional context hypotheses and pending forward research retained. |
 | 1.9 | 2026-12-31 | Published separate MP-001-assisted FEC admission experiments and baseline-preserving unions; VM results pending. |
+| 2.0 | 2026-12-31 | Recorded 50-session assisted FEC results and scalable MRPE registry/timeline UI requirements; forward and implementation work pending. |
