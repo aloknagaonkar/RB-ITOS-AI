@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.7 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.8 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -273,6 +273,40 @@ Historical medians exclude discovery dates 29/30 December. All-cohort strong ret
 
 Use the exact frozen quality report; revalidate source pins, coverage, baseline detector and both quality variants before overlap comparison. Count simultaneous ACK separately from a strictly earlier warning. Reset context after invalidation, require current expiry and fresh verified MP evidence, and compare active attempts only. Distinguish eligible FEC opportunities from independently admitted modeled entries, closed and unresolved trades. Report closed spot/option points, priced coverage, wins/losses, MFE/MAE and median lead time for context and non-context groups. Report dates with ACK4 but no FEC entry; do not use retrospective ACK5 outcomes to classify earlier FEC entries. Discovery 29/30 December separate from the remaining 48 sessions. The independent historical FEC reconstruction is not the actual live ledger; subgroup results are descriptive, not a counterfactual re-admission backtest, and do not include costs or slippage. All prior roadmap work stays active; no strategy/service changes or broker orders.
 
+### MP-001 / FEC causal overlap results (2026-12-30)
+
+**Status: retrospective VM validation complete, no live promotion.** Release e6c57ba36edd61d0449043bc273ca0deb9f3c52c, report identifier nifty-mp001-fec-overlap-20261230-174450. 30 regression tests, runtime pins and frozen replay checks passed; all 50 sessions processed; READ_ONLY_MP001_FEC_OVERLAP_COMPLETE observed.
+
+FEC historical independent reconstruction across all 50 sessions: 56 eligible opportunities, 41 closed modeled trades, 26 spot wins / 15 losses, +793.40 spot points and +564.50 option premium points (41/41 priced); no unresolved. Discovery 29/30 Dec: 4/4 spot wins, +245.50 spot / +184.45 premium points. Remaining 48 sessions: 37 closed trades, 22 wins / 15 losses, +547.90 spot / +380.05 premium points. No costs/slippage; not actual live ledger.
+
+| Prior active MP context | V2D historical (48) trades, wins/losses | V2D spot / premium points | V2C historical trades, wins/losses | V2C spot / premium points |
+|---|---|---|---|---|
+| None required (all FEC) | 37, 22/15 | +547.90 / +380.05 | 37, 22/15 | +547.90 / +380.05 |
+| ACK1 | 19, 11/8 | +188.50 / +141.00 | 22, 14/8 | +412.00 / +292.25 |
+| ACK2 | 13, 8/5 | +169.10 / +114.30 | 15, 10/5 | +360.75 / +242.50 |
+| ACK3 | 9, 7/2 | +173.90 / +121.40 | 11, 9/2 | +365.55 / +249.60 |
+| ACK4 | 5, 4/1 | +81.70 / +48.75 | 7, 6/1 | +273.35 / +176.95 |
+| ACK5 | 4, 3/1 | +43.30 / +25.65 | 4, 3/1 | +43.30 / +25.65 |
+| ACK4 + CE OI rise | 3, 2/1 | +29.90 / +20.25 | 5, 4/1 | +221.55 / +148.45 |
+
+Nested overlapping cohorts, not additional trades. V2C prior ACK3 retains 11/37 historical trades (9 wins, 2 losses) and +249.60/380.05 premium points; complement 26 trades (13 wins, 13 losses) +130.45 premium points. Median elapsed time since ACK3 for matched admitted FEC entries: V2C 2162.59s (~36.04 min), V2D 3231.42s (~53.86 min). This is age of earlier active ACK, not predictive accuracy or guaranteed advance warning. All 50 V2C ACK3: 14 trades, 12 wins/2 losses, +379.55 premium points; V2C ACK4: 10 trades, 9/1, +306.90 premium. Both discovery sessions included 4 FEC wins; one entry occurred before ACK3/4/5 and at ACK2 availability, so mandatory context would lose it. No earlier ACK4-conditioned entry on 11 V2D ACK4 session dates lacking any FEC entry (13 V2C); absence of FEC is not evidence of a false alarm. Keep the original FEC unchanged; ACK3 context in V2C is a promising optional classification, not mandatory eligibility. Do not infer profit improvement from subsets of pre-existing closed entries; new admission simulation and prospective comparison would be required.
+
+**Fixed horizon (48 historical, V2D Pure OI, complete windows):**
+
+| Stage/context | 15m median MFE/MAE (n) | 30m median MFE/MAE (n) | 60m median MFE/MAE (n) |
+|---|---|---|---|
+| ACK4 base | 6.60/17.20 (23) | 27.35/26.10 (20) | 52.58/26.80 (16) |
+| ACK5 base | 14.90/11.62 (20) | 18.10/28.18 (18) | 59.45/27.40 (13) |
+| ACK4 CE rise | 6.10/20.35 (20) | 27.30/25.85 (17) | 56.05/26.35 (13) |
+| ACK4 CE rise >=2L | 6.60/9.45 (13) | 32.25/17.20 (11) | 57.15/23.50 (9) |
+| ACK5 CE rise >=2L at ACK4 | 16.90/11.62 (10) | 28.65/28.95 (9) | 66.52/29.58 (6) |
+
+Longer windows have fewer survivors; 60m ACK5 base includes only 13/21 historical detections (8 censored); comparison is conditional, not proof of better holding time. Preserve observed and complete results plus censor reasons. ACK4 any CE rise still retains all seven strong historical+discovery reference cases, but not consistently improving medians.
+
+**ACK3 event review correction:** While prior printed 30m aggregates matched, exact event/excursion streams differ under net-negative ACK3 on V2D 4 dates (Sep 28, Oct 27, Nov 5, Dec 7) and V2C 8 dates (Sep 28, Oct 13/27, Nov 5/26, Dec 4/7/17). Keep original rule; inspect specific ACK3 timings and causal gate-block reasons before any change. No equality claim at event level.
+
+**Disposition:** MP-001-FEC-01 initial retrospective comparison complete; future counterfactual admission/paired overlap and unseen-session evaluation pending. MP-001-HORIZON-01 15/30/60 review complete for reported frozen contexts; censor/paired survival robustness pending. MP-001-GATE-03 exact comparison complete; changed-event attribution and optional magnitude test still pending. MP-001-GATE-01 other stage-specific Cricket tests remain pending. MP-001-FWD-01 freeze unfiltered V2D/V2C and optional prior ACK3 / ACK4 CE-rise classification for independent forward qualification; no mandatory gates, no changes to live FEC or other strategies. All prior roadmap priorities remain unchanged.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -309,3 +343,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.5 | 2026-12-30 | Published combined ACK4 Cricket/wall OI, ACK3 net-negative and fixed-horizon research runner; VM comparison pending; retained outstanding gate timing and magnitude work. |
 | 1.6 | 2026-12-30 | Recorded combined 50-session ACK quality VM results, strong-case retention, fixed-horizon evidence and remaining qualification tasks; no live rule changes. |
 | 1.7 | 2026-12-30 | Published causal MP-001/FEC overlap, frozen horizon and ACK3 event review; VM results pending; no live changes. |
+| 1.8 | 2026-12-30 | Recorded completed MP-001/FEC causal overlap, all-horizon review and ACK3 event differences; optional context hypotheses and pending forward research retained. |
