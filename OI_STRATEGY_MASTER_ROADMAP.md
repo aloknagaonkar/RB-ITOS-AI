@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.0 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.1 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -119,6 +119,26 @@ MP-001 stages: scanning → bullish expansion → bull trap → bearish transiti
 
 MP-001 research release: [b0a8e630289cb51a4230a4edf7beb4fe73e9867a](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/b0a8e630289cb51a4230a4edf7beb4fe73e9867a).
 
+### MP-001 ACK re-arm experiment (2026-12-30)
+
+**Status: Backtested (exploratory), not qualified for forward/UI promotion.** The original ACK heredoc is preserved in [research/oi-mp001-ack-rearm-v1](https://github.com/aloknagaonkar/RB-ITOS-AI/tree/research/oi-mp001-ack-rearm-v1), commit [f999b1e8](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/f999b1e8ac696cc237e05aa83f8574ef97a41c82). Seven synthetic policy tests passed. This is a distinct implementation from the earlier 50-session MP-001 engine (ACK5 is a red breakdown retest, not a third-wall break). The five variants hold the supplied ACK rules fixed and change only re-arm policy and the new-attempt cutoff.
+
+VM replay output dated 2026-12-30, 57 historical sessions through 2026-12-29 with at least 80 reconstructed bars; 2026-12-30 evaluated separately. Stage counts represent sessions reaching that stage. Medians represent remaining spot movement from the first occurrence of the stage to the subsequent session low; average invalidations are conditional on sessions reaching the given stage and can include later invalidations. Not realized P&L.
+
+| Variant | S4 count | S4 median pts | S4 avg invalidations | S5 count | S5 median pts | S5 avg invalidations | S5 attempts A1/A2/A3+ |
+|---|---:|---:|---:|---:|---:|---:|---|
+| V1 one-shot | 20 | 102.53 | 0.40 | 20 | 96.55 | 0.40 | 20/0/0 |
+| V2-A unlimited | 36 | 63.30 | 1.61 | 32 | 59.92 | 1.34 | 20/9/3 |
+| V2-B max 2 | 30 | 63.30 | 1.00 | 29 | 61.45 | 0.97 | 20/9/0 |
+| V2-C cutoff 13:30 | 33 | 69.20 | 1.21 | 30 | 60.23 | 1.00 | 20/9/1 |
+| V2-D max 2 + cutoff 13:30 | 30 | 63.30 | 0.90 | 29 | 61.45 | 0.86 | 20/9/0 |
+
+All variants reproduced 29 December Stage 5 (144.55 points remaining, no invalidation; included in historical sample). V1 stopped at Stage 2 on 30 December; all four re-arm variants reached Stage 5 (357.75 points remaining, one invalidation). 30 December is a discovery/regression case, not an untouched holdout.
+
+**Candidate for further qualification:** V2-D retains 29/32 of the unlimited Stage 5 session count (+45% vs baseline) with lower conditional invalidations, but misses three Stage 5 detections requiring a third or later attempt. V2-C retains 30/32 and has the strongest Stage 4 median among re-arm variants. V2-D's Stage 5 median remains below the original baseline. Inspect paired sessions and lost opportunities before selecting a policy.
+
+**Blocking data-quality finding:** panel_pcr non-null rows = 0. The original ACK1 condition bypasses PCR when missing, so this is effectively a price/OI-only replay, not evidence of PCR- or Cricket-confirmed performance. The original script also uses reconstructed sampled bars, an at-least-80-bar session gate, provider timestamps without proof of decision-time availability, persistence that can survive gaps, missing OI mapped to zero, and subsequent session low even after invalidation. Do not promote based on this run. Preserve the exact baseline; qualify causal PCR/quote joins with expiry and strike identity, full-session coverage and gap handling, verified timestamp availability, and invalidation-truncated excursion separately. Retest on the same comparable cohort and then unseen sessions. No live strategy changes.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -148,3 +168,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
+| 1.1 | 2026-12-30 | Recorded the exploratory 57-session ACK re-arm comparator and PCR/causality qualification blockers. |
