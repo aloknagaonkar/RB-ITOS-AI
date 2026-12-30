@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.4 | **Baseline date:** 2026-12-31 (IST)  
+**Version:** 2.5 | **Baseline date:** 2026-12-31 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -14,9 +14,9 @@ Research promotions: **Research → Backtested → Qualified → Shadow deployed
 
 | Priority | Workstream | Deliverable | Status |
 |---|---|---|---|
-| P0 | DATA-01, DATA-02 | Dynamic PCR vs fixed basket, ATM hysteresis | Research / shadow comparison pending |
-| P0 | WALL-01–04 | Fixed-wall lifecycle and FCW-D15/D20 qualification | Historical candidate |
-| P0 | COMB-01 | Dynamic PCR × FCW controlled comparison | Pending |
+| P0 | DATA-01, DATA-02 | Three-strike PCR vs ladder PCR; independent moving Cricket/OI basket hysteresis | Prior basket replay complete; COMB-01 published, VM results pending |
+| P0 | WALL-01–04 | Fixed-wall lifecycle and moving-basket FCW-D15/D20 qualification | Basket candidates historically researched; separate fixed-wall entry gate in COMB-01 |
+| P0 | COMB-01 | Basket hysteresis × PCR ratio × fixed-wall confirmation | 72-model research runner published; VM results pending |
 | P0 | DATA-03 | Candle/PCR consumption reliability | Partial fix deployed; root cause validation open |
 | P1 | PAT-03, PAT-04 | Farsh Toota / Chhat Toota, including retest | Research |
 | P1 | PAT-01, PAT-02 | Genuine Farsh Bounce / Chhat Rejection | Research; baseline rows deployed |
@@ -32,8 +32,8 @@ P0 data and wall work can proceed in parallel; combine only after individual com
 
 | ID | Improvement | Status / next evidence |
 |---|---|---|
-| DATA-01 | Dynamic PCR basket vs opening/locked basket | Compare identical causal decision boundaries, opening anchor and expiry; preserve the existing locked display semantics until separately reviewed. |
-| DATA-02 | ATM hysteresis (15 and 20 spot points as research thresholds) | Compare no hysteresis vs each threshold; measure basket switches, stale coverage, trade changes and drawdown. |
+| DATA-01 | Three-strike PCR vs existing spot-centred ladder PCR | Compare on the same selected basket and causal decision boundary. Separately vary basket movement; preserve locked display semantics until reviewed. |
+| DATA-02 | Moving 100-point three-strike basket hysteresis | Prior FCW_L/D0/D15_1/D15_2/D20_1/D20_2 historical E/F replay complete; replicate all six and extend to BE30 in COMB-01. No live changes. |
 | DATA-03 | Candle/PCR confirmation consumption | 45→60 s window, 2 s pending polling, 10 s normal polling and timing telemetry were deployed. Verify same-slot retry consumption, actual worker evaluation and commit timestamps, not just pair arrival. |
 | DATA-04 | Freshness, missing data, exact evidence | Fail closed on stale/missing candle, quote, strike, expiry or OI; missing is not zero. Keep exchange time, receipt, persistence and evaluation timestamps distinct. |
 | DATA-05 | Fixed-strike vs moving-basket OI | Attribute flow only over comparable strikes and expiry; do not confuse basket membership changes with OI changes. |
@@ -45,28 +45,26 @@ P0 data and wall work can proceed in parallel; combine only after individual com
 | ID | Improvement | Status / next evidence |
 |---|---|---|
 | WALL-01 | Fixed-wall lifecycle | Historical research; maintain immutable wall identity (strike, expiry, establishment timestamp and side), independent of current dynamic wall selection. |
-| WALL-02 | FCW_D15_2 | Strong reported 50-session modeled candidate; freeze exact researched implementation/configuration before qualification. |
-| WALL-03 | FCW_D20_2 | Alternative reported candidate; compare independently with D15 and baseline; do not infer exact parameters from the name. |
+| WALL-02 | FCW_D15_2 | Moving basket with 15-point overshoot and two consecutive verified 3m closes; original ladder PCR unchanged. Strong historical candidate, no deployed entry-rule change. |
+| WALL-03 | FCW_D20_2 | Moving basket with 20-point overshoot and two consecutive verified 3m closes; original ladder PCR unchanged. Compare independently with D15 and baseline. |
 | WALL-04 | Approach direction, wall persistence and strength | Verify actual historical approach from above/below, OI persistence at the same contracts, first test/retest and role transition. A price merely rising to a strike does not establish a Farsh Bounce. Distinguish fresh, tested, broken, retested, flipped and invalidated walls. |
 
 A broken Chhat can become Farsh only after evidence of acceptance/retest from above; a broken Farsh can become Chhat only after evidence from below. Keep uncertain transitions explicitly unclassified. The legacy dynamic wall label is not a substitute for the original entry wall.
 
 **Reported research reference (50 sessions; not independently rerun for this document):** FCW candidates were reported to improve modeled BASE_E from INR 7,884.50 to INR 33,933.25 (about +330%) and BASE_F from INR 3,900 to INR 23,728.25 (about +508%). Reported maximum drawdown declined from INR 9,548.50 to INR 7,146.75 / 7,185.75. These are user-reported aggregate modeled results, not live returns; confirm exact per-variant attribution, costs, sample and drawdown definitions against the source report. Do not assume dynamic PCR and FCW improvements add together.
 
-### COMB-01: controlled comparator matrix
+### COMB-01: controlled comparator matrix (corrected 2026-12-31)
 
-Run on exactly the same qualified session set, source evidence, exit rules, expiry and cost assumptions. Repeat independently for E, F and BE30.
+Source review of the exact FCW implementation establishes that FCW_D15_2/D20_2 are moving **Cricket/net-OI basket** policies, not fixed-wall entry filters. Existing PCR is total put OI / total call OI over the available spot-centred ±500 point ladder, independent of the three-strike basket. Existing D15_2 E/F modeled gross net was INR 33,933.25 / 23,728.25 with closed-trade DD INR 7,146.75 / 7,185.75. D20_2 E/F modeled gross net was INR 29,142.75 / 20,026.50 with DD INR 7,146.75 / 9,561.50. The prior 7,185.75 figure is D15_2 Row F, not D20_2 Row F. These are historical sampled results before costs, not a combined PCR/wall improvement or actual return.
 
-| Variant | PCR basket | Wall filter |
-|---|---|---|
-| A | Existing baseline | Existing baseline |
-| B | Dynamic | Existing baseline |
-| C | Existing baseline | FCW_D15_2 |
-| D | Existing baseline | FCW_D20_2 |
-| E | Dynamic | FCW_D15_2 |
-| F | Dynamic | FCW_D20_2 |
+| Independent factor | Configurations |
+|---|---|
+| Cricket/net-OI basket | FCW_L, FCW_D0, FCW_D15_1, FCW_D15_2, FCW_D20_1, FCW_D20_2 (original exact basket transition and same-basket anchor replay) |
+| PCR input | LADDER (existing), THREE_STRIKE (new hypothesis: selected put OI / selected call OI, unchanged 0.90/1.15 gates, missing not zero) |
+| Wall gate | NONE (original); FIXED_HOLD_10L_9M (same expiry, same strike, same contracts, at least 9 minutes prior established role, current qualifying leg OI ≥10 lakh, exact reference wall accepted lifecycle bounce/rejection or flipped hold from a verified 3m candle) |
+| Native entry/exit policy | Row E, Row F, Row F BE30; unchanged runtime entry/exit, sampled observations |
 
-Report net modeled P&L, gross P&L, trade count, win/loss distribution, drawdown, missing decisions, removed winners/losers, new trades and paired trade attribution. Verify baseline reconciliation before interpreting differences. Treat BE30 as a separate comparison, not an inferred result.
+6 × 2 × 2 × 3 = 72 independent modeled combinations, exactly the original 50 accepted dates from the FCW and role-retest reports. No new breakout admissions; fixed hold is an additional reversal gate, not a genuine reversal-only classification or replacement wall selector. Exact prior E/F pairs, basket shifts, eligibility, closed trade identities, open identities and aggregate totals must reconcile before interpreting new results. BE30 newly matched using the same unmodified runtime; original FCW report did not include BE30. Costs 0/1/2/4 option points per priced closed trade at modeled lot 65, no actual spread or broker fill claim. All retrospective cohorts, daily reports and paired factor contrasts, no untouched holdout. Future genuine reversals, breakout/retest research, unseen forward comparison and dynamic PCR shadow deployment remain separate tasks.
 
 ## 5. Four core market patterns
 
@@ -411,7 +409,11 @@ User VM reported `MRPE_8123_DEPLOYMENT_PASS` for [27f83f47](https://github.com/a
 
 ### MRPE visual receipt and individual pattern expanders (2026-12-31 IST)
 
-VM reported `MRPE_VISUAL_DEPLOYMENT_PASS` for c358b8791dc9499eb5b8006608fc1b96906545c7: staged frontend build and same-port read-only API health passed, no service restarts, protected services unchanged, old assets retained, no broker execution. User screenshot confirms the updated bearish regime header. [Pattern expander release 4f18134f](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/4f18134f53f59bd1ccbaea1438f011e848a5c5d7) published: independently collapsed-by-default cards with state retained by pattern/session across poll refreshes, always-visible current attempt ACK count and recorded-evidence progress, live detection status, connected shadow models, accessible disclosure buttons, historical/stale indicators and preserved invalidation/re-arm evidence. 5 new presentation tests and 16 existing MRPE regression tests passed locally. New release still requires VM staged TypeScript/Vite build, deployment and browser acceptance; no live strategy changes, no service restart, or broker action required. MRPE-04 integration and MRPE-05 pattern discovery remain pending; MRPE-06 forward validation remains open. All earlier roadmap priorities retained.
+VM reported `MRPE_VISUAL_DEPLOYMENT_PASS` for c358b8791dc9499eb5b8006608fc1b96906545c7: staged frontend build and same-port read-only API health passed, no service restarts, protected services unchanged, old assets retained, no broker execution. User screenshot confirms the updated bearish regime header. [Pattern expander release 4f18134f](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/4f18134f53f59bd1ccbaea1438f011e848a5c5d7) published: independently collapsed-by-default cards with state retained by pattern/session across poll refreshes, always-visible current attempt ACK count and recorded-evidence progress, live detection status, connected shadow models, accessible disclosure buttons, historical/stale indicators and preserved invalidation/re-arm evidence. 5 new presentation tests and 16 existing MRPE regression tests passed locally. VM subsequently reported MRPE_EXPANDER_DEPLOYMENT_PASS (5 tests passed, staged build passed, protected services unchanged, no restarts and no broker execution). Browser acceptance and fresh-session evidence remain pending. MRPE-04 integration and MRPE-05 pattern discovery remain pending; MRPE-06 forward validation remains open. All earlier roadmap priorities retained.
+
+### COMB-01 independent factorial research release (2026-12-31 IST)
+
+[Release 228d3a96](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/228d3a96b3c730cc038f1780fce3374222c97fc8) published on feature/nifty-oi-pcr-fcw-combined-v1. 10 new tests and 11 FCW lifecycle tests passed locally; pinned prior research dependencies and exact cohort/report signatures. Uses the existing read-only lab.db and authenticated market-evidence journals, writes new daily reports and summary outside the live repo; does not change runtime, services, source ledgers, frontend or broker execution. VM historical replay pending, no new results claimed. Preserve MRPE-04/05/06, DATA-03, PAT-01–04, validation and all other roadmap work.
 
 | Version | Date (IST) | Change |
 |---|---|---|
@@ -430,3 +432,4 @@ VM reported `MRPE_VISUAL_DEPLOYMENT_PASS` for c358b8791dc9499eb5b8006608fc1b9690
 | 2.2 | 2026-12-31 | Replaced uninstalled standalone 8124 interface with dedicated MRPE workspace on 8123, headless worker; VM checks pending. |
 | 2.3 | 2026-12-31 | Recorded successful dedicated 8123 deployment, forward and integration acceptance gaps, and scoped visual refinement release; preserved all original OI workstreams. |
 | 2.4 | 2026-12-31 | Recorded visual deployment receipt and published per-pattern expanders with live/recorded evidence separation; VM acceptance pending. |
+| 2.5 | 2026-12-31 | Recorded expander deployment receipt; corrected basket/PCR attribution and published 72-model COMB-01 research runner, VM replay pending. |
