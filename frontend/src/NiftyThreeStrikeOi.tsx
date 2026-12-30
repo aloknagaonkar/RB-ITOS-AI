@@ -1,3 +1,4 @@
+import {EntryAudit} from './niftyOiEntryAudit'
 import {cecStages,type CecView} from './niftyOiCecIntegration'
 import NiftyOiCecShadow from './niftyOiCecShadow'
 import {fecStage,type FecStage,type FecView} from './niftyOiFecIntegration'
@@ -103,7 +104,7 @@ function QuadrantOverview({value,decision,status,stages}:{value?:Quadrants;decis
   </section>
 }
 
-function Advisory({value, alt, mode, status, snap, stages, fec, cec}: {value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null; stages:ShadowStage[];fec:FecStage;cec:FecStage[]}) {
+function Advisory({value, alt, mode, status, snap, stages, fec, cec, monitor, expectedIds}: {value?: Advice; alt?: Advice; mode: 'ITM'|'ATM'; status: string; snap?: Snapshot | null; stages:ShadowStage[];fec:FecStage;cec:FecStage[];monitor:TradeMonitorView|null;expectedIds:Record<string,string|undefined>}) {
   const fb = (() => {
     if (!snap || value?.strike != null) return null
     const s0 = snap.support?.[0], r0 = snap.resistance?.[0]
@@ -166,6 +167,7 @@ function Advisory({value, alt, mode, status, snap, stages, fec, cec}: {value?: A
       {[...(available?stages:[]),fec,...cec].map(r=><div key={r.name} style={{borderTop:'1px solid #53647755',paddingTop:8,marginTop:6}}>
         <div className="oi-between"><b>{r.name}</b><span className={'oi-pill '+((r.stage===4||r.stage===5)?'oi-positive':r.stage===1?'':'oi-warning')}>STAGE {r.stage} · {r.label}</span></div>
         {r.contract&&<b>{r.contract}</b>}<small>{r.detail}</small>
+        {(r.stage===4||r.stage===5)&&<EntryAudit compact route={r.name} a={monitor?.session_date===new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})?monitor.active_trades.find(t=>t.strategy_route===r.name&&t.trade_id===expectedIds[r.name])?.entry_attribution:null}/>}
       </div>)}
     </div>}
     {hasOpenPosition?<details key="open-shadow-snapshot" style={{borderTop:'1px solid #53647755',paddingTop:10,marginTop:6}}>
@@ -369,6 +371,14 @@ export default function NiftyThreeStrikeOi() {
   },[])
   const s = data?.latest
   const status = error ? 'UNAVAILABLE' : data?.status ?? 'LOADING'
+  const expectedIds:Record<string,string|undefined>={}
+  const legacyPositions=data?.row_f_shadow?.positions as Record<string,any>|undefined
+  expectedIds['Row E']=legacyPositions?.E?.trade_id
+  expectedIds['Row F']=legacyPositions?.F?.trade_id
+  expectedIds['Row F BE30']=monitorView?.active_trades.find(t=>t.strategy_route==='Row F BE30')?.trade_id
+  const fecPos=fecView?.positions?.['OIP-001']
+  if(fecPos)expectedIds['OIP-001 FEC']=fecView?.session+'-OIP001-'+fecPos.observation_id
+  for(const v of ['CEC-T60','CEC-TR40']){const p=cecView?.positions?.[v];if(p)expectedIds['OIP-002A '+v]=cecView?.session+'-'+v+'-'+p.entry_observation_id}
   const stages=shadowStages({day:data?.date,status,mode,snap:s,state:data?.row_f_shadow,monitor:monitorView,today:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})})
   const bases = [...new Set([...(s?.bases??[]),...(data?.base!=null?[data.base]:[])])].sort((a,b)=>a-b)
   const guidance=data?.base_guidance
@@ -394,7 +404,7 @@ export default function NiftyThreeStrikeOi() {
       <small>Read-only PCR observations · three-minute snapshots · exchange OI publication time unknown · no order execution</small>
     </section>
     {tab==='backtest' ? <BacktestAuditView/> : <>
-    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s} stages={stages} fec={fecStage(fecView,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}),Date.now(),!!replayDate)} cec={cecStages(cecView,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}),Date.now(),!!replayDate)}/><Walls rows={s?.resistance??[]} support={false}/></div>
+    <div className="oi-strategy-grid"><Walls rows={s?.support??[]} support/><Advisory value={s?.recommendations[mode]} alt={s?.recommendations[mode==='ITM'?'ATM':'ITM']} mode={mode} status={status} snap={s} stages={stages} monitor={monitorView} expectedIds={expectedIds} fec={fecStage(fecView,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}),Date.now(),!!replayDate)} cec={cecStages(cecView,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'}),Date.now(),!!replayDate)}/><Walls rows={s?.resistance??[]} support={false}/></div>
     <QuadrantOverview value={s?.quadrants} decision={data?.row_f_shadow?.decisions.find(d=>d.observation_id===s?.observation_id && d.time===s?.time)} status={status} stages={stages}/>
     <CommentaryPanel value={mode==='ATM'?s?.market_commentary_atm:s?.market_commentary} status={status}/>
     <UnifiedTradeMonitor endpoint="/api/nifty-three-strike-oi/trades" onView={setMonitorView} includeFec/>
