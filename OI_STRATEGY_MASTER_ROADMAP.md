@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.3 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.4 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -186,6 +186,37 @@ The 48-session retrospective cohort contains 5 strong, 6 moderate and 10 weak am
 
 Forensic script recomputes and matches the original V2D run before feature extraction; a later journal append may only be accepted if the relevant coverage and replay remain identical. No change to existing detector, entries or exits; sampled MFE/MAE are not P&L. Preserve all prior P0 dynamic PCR, FCW and candle-consumption tasks, four core patterns, exit and operational roadmap items.
 
+### MP-001 forensic results: ACK4 as candidate quality context (2026-12-30)
+
+**Status: retrospective forensic replay completed; hypotheses pending controlled validation.** Release [c979ae8c](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/c979ae8c919c67aad4f29d6772c637a579a9bd5b), source pins and 15 VM tests passed, 23 V2-D first-ACK5 records reproduced. Historical cohort excluding 29/30 December: five strong (sampled MFE >=100), six moderate (50–99), ten weak (<50). No new gate has been deployed.
+
+| Feature | Strong (5) | Moderate (6) | Weak (10) |
+|---|---:|---:|---:|
+| ACK4 bearish Cricket | 4/5 | 1/6 | 3/10 |
+| ACK4 broken-wall PE OI falls (3m) | 4/5 | 2/6 | 7/10 |
+| ACK4 bearish Cricket AND broken-wall PE OI falls | 3/5 | 0/6 | 2/10 |
+| ACK4 median PE OI delta (lakh) | -6.4935 | +2.3387 | -0.9844 |
+| ACK4 median CE OI delta (lakh) | +3.6894 | +0.6971 | +1.8171 |
+| ACK4 median PCR | 0.8580 | 0.9810 | 0.9209 |
+| ACK3 median 9m comparable net OI delta (lakh) | -41.0501 | -36.7022 | -40.1602 |
+| ACK4 selected ITM PE short covering | 4/5 | 3/6 | 8/10 |
+| ACK5 median sampled MFE (pts) | 179.75 | 81.90 | 2.775 |
+| ACK5 median sampled MAE (pts) | 30.20 | 55.725 | 65.20 |
+| Median subsequent quote samples | 76 | 52 | 14.5 |
+
+ACK4 (second distinct Farsh breakdown) bearish Cricket appears more discriminating than ACK3 in this small discovery sample. Both 29 and 30 December had bearish Cricket and negative broken-wall PE OI change at ACK4. Exceptions: 23 November (242.45 sampled MFE) had PE OI rising at ACK4; 23 October (105.20) had no directional Cricket hit at ACK4. Do not mandate either single feature or conjunction from these five historical strong sessions. Short covering alone is not discriminating (80% of both strong and weak); ACK3 median net OI decline is very similar across strong/weak. At ACK4 comparable broad net OI flow exists for only 1/5 strong, 1/6 moderate and 0/10 weak; never treat unavailable as zero. The original ACK3 rule counts two declining intervals out of three and can have positive total 9m flow; test magnitude/sign separately if warranted. Much longer sampled follow-up in the strong cohort confounds excursion comparisons; use fixed horizons and explicit invalidation/censoring. Do not infer causality or trading expectancy from outcome-selected groups.
+
+| Task ID | Status / next deliverable |
+|---|---|
+| MP-001-FOR-01 | Completed historical frozen forensic replay. |
+| MP-001-FOR-02 | Initial feature discovery complete; inspect full paired per-stage reports and maintain predeclared features. |
+| MP-001-GATE-01 | Pending ACK1-only, ACK3-only, ACK4-only and optional ACK5/context timing comparison; preserve no-gate baseline. |
+| MP-001-GATE-02 | New: ACK4 matched-wall PE OI magnitude, CE OI addition, bearish Cricket singly and jointly; inspect lost strong cases before any filter. |
+| MP-001-HORIZON-01 | New: compare fixed 15/30/60-minute sampled MFE/MAE and time-to-favorable/adverse thresholds, explicitly mark early invalidation, missing samples and session-close censoring. |
+| MP-001-GATE-03 | New: ACK3 two-falls rule vs optional net-negative total; compare no gate, sign and magnitude; avoid tuning on five strong outcomes. |
+
+Preserve MP-001-FEC-01 and MP-001-FWD-01 plus all earlier dynamic PCR, FCW, candle consumption, four core patterns, exit and operational work. No live promotion.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -218,3 +249,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.1 | 2026-12-30 | Recorded the exploratory 57-session ACK re-arm comparator and PCR/causality qualification blockers. |
 | 1.2 | 2026-12-30 | Recorded verified-input eight-variant PCR/Cricket comparison; retained pure OI comparators and gate-timing qualification tasks. |
 | 1.3 | 2026-12-30 | Recorded strong/weak MP-001 distribution, two-attempt retention, forensic publication and explicit follow-up task IDs; preserved all previous workstreams. |
+| 1.4 | 2026-12-30 | Recorded completed frozen forensic replay, ACK4 hypotheses, exceptions, missing evidence and fixed-horizon qualification tasks. |
