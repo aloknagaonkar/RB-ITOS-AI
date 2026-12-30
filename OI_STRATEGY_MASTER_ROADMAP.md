@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 1.2 | **Baseline date:** 2026-12-30 (IST)  
+**Version:** 1.3 | **Baseline date:** 2026-12-30 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -160,6 +160,32 @@ All eight reached Stage 5 on 29 December; on 30 December pure OI and PCR reached
 
 **Next:** inspect 30 December per-attempt gate timing and opening-basket direction after reclaim; test Cricket as context or at ACK3 only (predeclare rules, retain original 8 variants), paired lost/retained session outcomes, and unseen-day forward qualification. Keep V2D pure OI and V2C pure OI as primary coverage comparators and PCR/Cricket as independent context research. Do not promote to production or trade filter. Reconstructed PCR resolves missing field availability in this verified source, not proof of the exact original raw panel PCR; sampled quotes do not establish executable fills or full intrabar excursion.
 
+### MP-001 strong-versus-weak discovery (2026-12-30)
+
+**Status: historical session distribution recorded; forensic replay prepared, VM results pending.** V2-D Pure OI produced 23 Stage 5 sessions in the 50-session verified report, V2-C produced 26. First ACK5 per session, sampled MFE before observed invalidation: V2D had 1 extreme (>=250), 3 major (150–249), 3 strong (100–149), 6 moderate (50–99), 10 weak (<50); V2C had 1/3/3/7/12 respectively. All seven >=100-point detections were retained under the two-attempt cap. V2C-only detections on Oct 27 (73.00/46.90 MFE/MAE, A4), Nov 6 (16.65/48.55, A3), Dec 17 (0/31.80, A4). These categories are retrospective labels, not gates.
+
+| Date | ACK5 IST | Attempt | Sampled MFE pts | Sampled MAE pts |
+|---|---|---:|---:|---:|
+| 2026-12-30 | 10:39 | 2 | 337.50 | 0.00 |
+| 2026-11-23 | 11:21 | 1 | 242.45 | 28.95 |
+| 2026-10-19 | 10:51 | 1 | 194.50 | 30.20 |
+| 2026-11-11 | 12:48 | 2 | 179.75 | 27.40 |
+| 2026-12-22 | 11:39 | 1 | 137.50 | 45.05 |
+| 2026-12-29 | 11:27 | 1 | 135.75 | 1.35 |
+| 2026-10-23 | 11:15 | 1 | 105.20 | 78.85 |
+
+The 48-session retrospective cohort contains 5 strong, 6 moderate and 10 weak among 21 V2D detections; the two discovery days are both >=100. These counts do not prove an entry/exit edge.
+
+| Task ID | Next work | Status |
+|---|---|---|
+| MP-001-FOR-01 | Replay exact frozen V2D Pure OI against prior verified report; compare every ACK5 session (7 strong including discovery, 6 moderate, 10 weak). Keep discovery dates separate. | Script published [c979ae8c](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/c979ae8c919c67aad4f29d6772c637a579a9bd5b); 6 forensic + 9 baseline qualification tests passed locally; VM replay pending |
+| MP-001-FOR-02 | Compare ACK timing/duration, trap and second wall spacing, wall-specific 3/9m CE/PE OI and premium deltas/quadrants, selected ITM PE quadrant, fixed-strike erosion, same-ladder PCR slope, fixed-basket Cricket and candle rejection. Use only evidence available at each ACK; label outcomes retrospectively. | Included in forensic script; no threshold fitted |
+| MP-001-GATE-01 | Compare no Cricket, early ACK1 only, late ACK3 only and both; retain previously reported PCR/Cricket variants and trace exact 30 Dec gate block. | Pending; separate controlled test |
+| MP-001-FEC-01 | Compare FEC opportunities with contemporaneously available MP-001 context, account for entry time, overlap, and pricing. | Pending; do not merge independent strategies |
+| MP-001-FWD-01 | Freeze any pattern fingerprint/quality rules before testing on future unseen sessions; include failure cases, coverage, costs and independent observation-only banner review. | Pending |
+
+Forensic script recomputes and matches the original V2D run before feature extraction; a later journal append may only be accepted if the relevant coverage and replay remain identical. No change to existing detector, entries or exits; sampled MFE/MAE are not P&L. Preserve all prior P0 dynamic PCR, FCW and candle-consumption tasks, four core patterns, exit and operational roadmap items.
+
 ## 9. Validation and promotion criteria
 
 - **VAL-01 — Dataset:** use the reported 55 available full-day OI sessions (2026-09-28 through 2026-12-29) as a candidate pool, not automatic eligibility. The FCW research used 50 qualified sessions; preserve that exact comparable set and document exclusions, late starts, expiry changes, missing anchors and evidence gaps. Use verified underlying candle journals. Reconcile baseline ledgers first.
@@ -191,3 +217,4 @@ Next action: qualify the dynamic-basket and FCW candidates individually, run COM
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
 | 1.1 | 2026-12-30 | Recorded the exploratory 57-session ACK re-arm comparator and PCR/causality qualification blockers. |
 | 1.2 | 2026-12-30 | Recorded verified-input eight-variant PCR/Cricket comparison; retained pure OI comparators and gate-timing qualification tasks. |
+| 1.3 | 2026-12-30 | Recorded strong/weak MP-001 distribution, two-attempt retention, forensic publication and explicit follow-up task IDs; preserved all previous workstreams. |
