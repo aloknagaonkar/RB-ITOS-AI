@@ -76,6 +76,41 @@ def wait_smoke(repo,new=False,chunk=None):
         except Exception as e:
             if i==19:raise
             time.sleep(2)
+# The Git archive contains older backend modules; the runtime is deliberately
+# pinned separately. Test the actual runtime, plus the unpublished candidate UI.
+TEST_RUNNER = r"""
+import importlib
+import importlib.util
+from pathlib import Path
+import runpy
+import sys
+repo,pkg,test=map(Path,sys.argv[1:])
+sys.path[:0]=[str(repo/"backend"),str(pkg/"scripts")]
+for name in ("nifty_three_strike_oi_service_v1","nifty_oi_row_f_shadow_v1","nifty_oi_quadrant_v1"):
+    module=importlib.import_module("market_lab."+name)
+    expected=repo/"backend/market_lab"/(name+".py")
+    if Path(module.__file__).resolve()!=expected.resolve():
+        raise RuntimeError("TEST_RUNTIME_IMPORT_MISMATCH:"+name)
+    print("TEST_RUNTIME_MODULE",name,flush=True)
+svc=sys.modules["market_lab.nifty_three_strike_oi_service_v1"]
+for name in ("row_e_pcr_reason","row_e_entry_window"):
+    if not callable(getattr(svc,name,None)):
+        raise RuntimeError("PINNED_RUNTIME_CONTRACT_MISSING:"+name)
+# Load only the candidate API, not the archived market_lab package.
+name="market_lab.nifty_oi_cec_forward_ui_v1"
+path=pkg/"backend/market_lab/nifty_oi_cec_forward_ui_v1.py"
+spec=importlib.util.spec_from_file_location(name,path)
+module=importlib.util.module_from_spec(spec)
+sys.modules[name]=module
+spec.loader.exec_module(module)
+print("CANDIDATE_CEC_API_IMPORT_PASS",flush=True)
+sys.argv=[str(test)]
+runpy.run_path(str(test),run_name="__main__")
+"""
+def run_python_tests(py,repo,pkg):
+    for k in TESTS:
+        subprocess.run([py,"-I","-B","-u","-c",TEST_RUNNER,str(repo),str(pkg),str(pkg/k)],check=True)
+    print("PINNED_RUNTIME_PYTHON_TESTS_PASS",flush=True)
 def install(repo,pkg,apply,allow_intraday=False):
     pins(repo,pkg)
     for k,h in {**WATCH,**TESTS,UI_TEST:UI_TEST_SHA,FEC_TEST:FEC_TEST_SHA}.items():need(sha(pkg/k)==h,"PACKAGE_PIN_MISMATCH:"+k)
@@ -92,8 +127,7 @@ def install(repo,pkg,apply,allow_intraday=False):
     need(all("ActiveState=active" in before[u] for u in ("nifty-row-g8-forward-v1.service","nifty-oi-fec-forward-v1.service")),"WATCHER_NOT_RUNNING")
     print("SOURCE_PINS_AND_EXISTING_HEALTH_PASS",flush=True)
     py=str(repo/".venv/bin/python")
-    for k in TESTS:
-        subprocess.run([py,"-B",str(pkg/k)],env={**os.environ,"PYTHONPATH":str(repo/"backend")},check=True)
+    run_python_tests(py,repo,pkg)
     subprocess.run([py,"-I","-B","-u",str(pkg/"scripts/nifty_oi_cec_forward_watch_v1.py"),"--repo",str(repo),"--check"],check=True)
     # Compile the actual candidate source without importing live app modules.
     for k in NEW:
