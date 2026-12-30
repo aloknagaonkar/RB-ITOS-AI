@@ -37,21 +37,48 @@ export function cecStages(s:CecView|null,day:string,now=Date.now(),replay=false)
  })
 }
 export async function fetchCec(day:string,signal:AbortSignal):Promise<CecView>{
+ const monitorRequestStarted=performance.now()
  const c=new AbortController(),abort=()=>c.abort();signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort()
  const timer=setTimeout(abort,3000)
- try{const r=await fetch('/api/nifty-three-strike-oi/cec?session_date='+encodeURIComponent(day),{cache:'no-store',signal:c.signal});if(!r.ok)throw Error('CEC HTTP '+r.status);return await r.json()}
+ try{const r=await fetch('/api/nifty-three-strike-oi/cec?session_date='+encodeURIComponent(day),{cache:'no-store',signal:c.signal});if(!r.ok)throw Error('CEC HTTP '+r.status);return {...await r.json(),monitorRequestStarted}}
  finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
+}
+// Telemetry only. Keep stale recorded marks separate from live marks.
+function monitorWorkerAge(s:Record<string,any>,now:number){
+ const elapsed=finite(s.monitorRequestStarted)?Math.max(0,performance.now()-s.monitorRequestStarted):0
+ return finite(s.age_seconds)&&s.age_seconds>=0?s.age_seconds*1000+elapsed:now-at(s.updated_at)
+}
+function monitorTelemetry(base:TradeMonitorView,s:Record<string,any>,p:any,now:number){
+ const updated=at(s.updated_at),sampleAt=at(p.last_sample_at),entryAt=at(p.entry_time)
+ const workerAge=monitorWorkerAge(s,now)
+ const sampleAge=workerAge+updated-sampleAt
+ const current=base.market_status==='OPEN'&&s.historical!==true&&s.status!=='OUTSIDE_SESSION'&&istDay(updated)===base.session_date
+ const known=current&&Number.isFinite(sampleAge)&&sampleAge>=0&&sampleAt>=entryAt&&sampleAt<=updated&&finite(p.last_sample_spot)
+ const fresh=known&&s.stale===false&&workerAge>=0&&workerAge<=45000&&sampleAge<=25000
+ const spot=known?p.last_sample_spot:null,ltp=known&&finite(p.last_sample_ltp)&&p.last_sample_ltp>=0?p.last_sample_ltp:null
+ const option=ltp!==null&&finite(p.entry_ltp)?ltp-p.entry_ltp:null
+ const spotPoints=spot!==null?(p.side==='PE'?p.entry_spot-spot:spot-p.entry_spot):null
+ const lot=base.lot_size
+ const pnl=option!==null&&typeof lot==='number'&&Number.isSafeInteger(lot)&&lot>0?Math.round(option*lot*100)/100:null
+ const held=updated+workerAge-entryAt
+ return {fresh,live_ltp:fresh?ltp:null,live_spot:fresh?spot:null,
+  last_sample_ltp:known&&!fresh?ltp:null,last_sample_spot:known&&!fresh?spot:null,
+  last_sample_option_points:known&&!fresh?option:null,last_sample_spot_points:known&&!fresh?spotPoints:null,
+  last_sample_pnl_inr:known&&!fresh?pnl:null,
+  feed_updated_at:known?p.last_sample_at:null,feed_age_seconds:known?sampleAge/1000:null,
+  feed_status:fresh?'SAMPLED':known?'STALE_SAMPLE':'RECORDED_ONLY',hold_duration_min:current&&Number.isFinite(held)&&held>=0?held/60000:null,
+  unrealized_points:fresh?option:null,unrealized_spot_points:fresh?spotPoints:null,unrealized_pnl_inr:fresh?pnl:null}
 }
 export function mergeCecMonitor(base:TradeMonitorView,s:CecView|null,now=Date.now()):TradeMonitorView{
  if(base.observation_only!==true||base.execution_enabled!==false)return base
  const day=base.session_date
- const out={...base,sources:{...base.sources,oip002a_cec:!valid(s,day)?'UNAVAILABLE':day===istDay(now)&&!fresh(s,now)?'STALE_RECORDS':'AVAILABLE'},daily_summary:{...base.daily_summary,by_strategy:{...base.daily_summary.by_strategy}},active_trades:[...base.active_trades],completed_trades:[...base.completed_trades]}
+ const out={...base,sources:{...base.sources,oip002a_cec:!valid(s,day)?'UNAVAILABLE':base.market_status==='OPEN'&&(s.stale!==false||monitorWorkerAge(s,now)<0||monitorWorkerAge(s,now)>45000)?'STALE_RECORDS':'AVAILABLE'},daily_summary:{...base.daily_summary,by_strategy:{...base.daily_summary.by_strategy}},active_trades:[...base.active_trades],completed_trades:[...base.completed_trades]}
  if(!valid(s,day))return out
  for(const v of CEC_KEYS){
  const route=cecRoute(v),p=s.positions[v],trades=s.trades[v]
  const common=(p:any)=>({trade_id:day+'-'+v+'-'+p.entry_observation_id,strategy_route:route,strategy_version:'OIP-002A-'+v,pricing_basis:'OPTION_PREMIUM',side:'CE',contract:contract(p),quadrant_badge:'DISPLAY NOT REQUIRED',entry_time:p.entry_time,entry_price:p.entry_ltp,entry_spot:p.entry_spot,signal_time:p.signal_time})
- if(p){const f=live(s,now)&&sample(p,now)&&base.market_status==='OPEN',sl=stop(p,v),target=v==='CEC-T60'?p.entry_spot+60:null
- out.active_trades.push({...common(p),live_ltp:f&&finite(p.last_sample_ltp)?p.last_sample_ltp:null,live_spot:f?p.last_sample_spot:null,feed_updated_at:p.last_sample_at,feed_age_seconds:f?(now-at(p.last_sample_at))/1000:null,feed_status:f?'SAMPLED':'RECORDED_ONLY',sl_or_trail_level:sl,trail_armed:v==='CEC-TR40'?p.mfe>=40:null,target_level:target,distance_to_sl_pts:f?p.last_sample_spot-sl:null,distance_to_target_pts:f&&target!==null?target-p.last_sample_spot:null,peak_mfe_pts:p.mfe,mfe_complete:false,unrealized_points:f&&finite(p.last_sample_ltp)&&finite(p.entry_ltp)?p.last_sample_ltp-p.entry_ltp:null,unrealized_spot_points:f?p.last_sample_spot-p.entry_spot:null,unrealized_pnl_inr:null})
+ if(p){const marks=monitorTelemetry(base,s,p,now),f=marks.fresh,sl=stop(p,v),target=v==='CEC-T60'?p.entry_spot+60:null
+ out.active_trades.push({...common(p),...marks,sl_or_trail_level:sl,trail_armed:v==='CEC-TR40'?p.mfe>=40:null,target_level:target,distance_to_sl_pts:f?p.last_sample_spot-sl:null,distance_to_target_pts:f&&target!==null?target-p.last_sample_spot:null,peak_mfe_pts:p.mfe,mfe_complete:false})
  }
  out.completed_trades.push(...trades.map((t:any)=>({...common(t),exit_time:t.exit_time,exit_price:t.exit_ltp,exit_reason:t.exit_reason,points_earned:t.option_points,spot_points:t.spot_points,exit_spot:t.exit_spot,realized_pnl_inr:null})))
  const priced=trades.filter((t:any)=>finite(t.option_points)),wins=priced.filter((t:any)=>t.option_points>0).length
