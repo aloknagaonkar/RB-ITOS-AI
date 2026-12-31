@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.5 | **Baseline date:** 2026-12-31 (IST)  
+**Version:** 2.6 | **Baseline date:** 2026-12-31 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -415,6 +415,16 @@ VM reported `MRPE_VISUAL_DEPLOYMENT_PASS` for c358b8791dc9499eb5b8006608fc1b9690
 
 [Release 228d3a96](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/228d3a96b3c730cc038f1780fce3374222c97fc8) published on feature/nifty-oi-pcr-fcw-combined-v1. 10 new tests and 11 FCW lifecycle tests passed locally; pinned prior research dependencies and exact cohort/report signatures. Uses the existing read-only lab.db and authenticated market-evidence journals, writes new daily reports and summary outside the live repo; does not change runtime, services, source ledgers, frontend or broker execution. VM historical replay pending, no new results claimed. Preserve MRPE-04/05/06, DATA-03, PAT-01–04, validation and all other roadmap work.
 
+### MRPE-05 / PAT-04 — 31 December discovery audit (2026-12-31 IST)
+
+Read-only session audit release [2e22c9fa](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/2e22c9fa1cfdd56bf3b2be599bfe525c0d00073e), report identifier `nifty-session-audit-20261231-152242`. All three daily reports saved; console duplicate-policy error fixed in [7534dfd4](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/7534dfd4a503c7ec7abed1abe974ee2bc3e891f1); recovered report confirmed. Each of 29/30/31 Dec had 125/125 verified candles and 124/125 causal pairs. 31 Dec OHLC 25113.45/25275.60/25045.10/25260.30, +146.85 open-to-close. panel_pcr non-null 0/129624 on Dec 31; ladder PCR reconstructed. 31 Dec is discovery only, not an untouched validation day for proposed MP-002 rules.
+
+MP-001 V2C/D reached maximum ACK3 on 31 Dec (attempt 1 invalidated 10:54, attempt 2 ACK1 at 12:45). Exploratory reflected MP-002 V2D halted after attempt 2 invalidation at 10:36. V2C third attempt ACK1 11:24 at 25100, ACK2 12:45 at 25100, ACK3 12:54 at 25100, ACK4 13:03 at 25150, ACK5 13:57 at 25150 (available at 13:57:37 IST). Earlier attempts invalidated at 09:51 and 10:36. The 25150 ACK4 uses the ACK detector's persistence/crossing rules, not a separately emitted fixed-wall CHHAT_TOOTA event. Independent wall lifecycle reports 5 Chhat Toota, 4 bullish retests, 3 Farsh Toota, 3 bearish retests, 8 Farsh Bounce, 6 Chhat Rejection and 9 established role flips. Not trade counts. Matched opening-basket bullish flow flagged 12:36 (net -16.2799L; 2/3 positive changes with negative 9m sum), sign crossed 12:48 (+1.7973L), 12 min later; earlier bullish episodes 12:12 and 12:21 reversed before crossing. 12:45 fixed-wall break at 25100 (PCR .763, net -8.5371L); 12:48 verified retest (PCR .785, Cricket bullish 4); 13:06 break at 25200 (PCR .736, Cricket bullish 6); 13:09 retest (PCR .834). Do not infer a live fill.
+
+Recorded Row E/F/BE30/FEC and both CEC variants had zero entries/positions/closed trades; BE30 124 WAIT decisions (111 recommendation_wait, 13 pcr_directional_threshold). Full per-decision E/F/FEC/CEC rejection/confirmation telemetry still to extract from saved report. Independent HILEGA E08 combined review recorded three modeled closed trades for -50.25 NIFTY points, no broker execution; full_session_verified and spot_tape_continuity_verified false despite all boundaries observed. No change to HILEGA. No OI trades to attribute; the structural research is not a worker trade replay.
+
+**Next:** MRPE-05 MP-002 independently specify and validate V2C vs V2D vs bounded third-attempt and evidence-based re-arm controls; separate discovery from historical/forward testing, compare fixed-wall lifecycle and ACK rule differences, audit early flow false starts, check exact CEC admission blockers (SIG-02/05, PAT-04) and do not relax baseline rules from one day. MRPE-06 live forward validation, MRPE-04 OI context, COMB-01 72-model VM results, DATA-03, four core patterns and all prior tasks remain open. No live changes.
+
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
@@ -433,3 +443,4 @@ VM reported `MRPE_VISUAL_DEPLOYMENT_PASS` for c358b8791dc9499eb5b8006608fc1b9690
 | 2.3 | 2026-12-31 | Recorded successful dedicated 8123 deployment, forward and integration acceptance gaps, and scoped visual refinement release; preserved all original OI workstreams. |
 | 2.4 | 2026-12-31 | Recorded visual deployment receipt and published per-pattern expanders with live/recorded evidence separation; VM acceptance pending. |
 | 2.5 | 2026-12-31 | Recorded expander deployment receipt; corrected basket/PCR attribution and published 72-model COMB-01 research runner, VM replay pending. |
+| 2.6 | 2026-12-31 | Recorded recovered three-day read-only audit; MP-002 third-attempt discovery, PAT-04 structural events, OI flow and zero OI shadow entries; exact rejection audit and independent qualification pending. |
