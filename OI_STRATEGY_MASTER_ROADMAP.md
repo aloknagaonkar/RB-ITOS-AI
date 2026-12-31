@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.6 | **Baseline date:** 2026-12-31 (IST)  
+**Version:** 2.7 | **Baseline date:** 2026-12-31 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -14,9 +14,9 @@ Research promotions: **Research → Backtested → Qualified → Shadow deployed
 
 | Priority | Workstream | Deliverable | Status |
 |---|---|---|---|
-| P0 | DATA-01, DATA-02 | Three-strike PCR vs ladder PCR; independent moving Cricket/OI basket hysteresis | Prior basket replay complete; COMB-01 published, VM results pending |
-| P0 | WALL-01–04 | Fixed-wall lifecycle and moving-basket FCW-D15/D20 qualification | Basket candidates historically researched; separate fixed-wall entry gate in COMB-01 |
-| P0 | COMB-01 | Basket hysteresis × PCR ratio × fixed-wall confirmation | 72-model research runner published; VM results pending |
+| P0 | DATA-01, DATA-02 | Three-strike PCR vs ladder PCR; independent moving Cricket/OI basket hysteresis | COMB-01 retrospective comparison complete; ladder/PCR candidates for forward research |
+| P0 | WALL-01–04 | Fixed-wall lifecycle and moving-basket FCW-D15/D20 qualification | Basket comparison complete; strict fixed-hold gate underperformed; structural lifecycle research remains open |
+| P0 | COMB-01 | Basket hysteresis × PCR ratio × fixed-wall confirmation | 72-model / 50-session VM replay complete; forward qualification pending |
 | P0 | DATA-03 | Candle/PCR consumption reliability | Partial fix deployed; root cause validation open |
 | P1 | PAT-03, PAT-04 | Farsh Toota / Chhat Toota, including retest | Research |
 | P1 | PAT-01, PAT-02 | Genuine Farsh Bounce / Chhat Rejection | Research; baseline rows deployed |
@@ -33,7 +33,7 @@ P0 data and wall work can proceed in parallel; combine only after individual com
 | ID | Improvement | Status / next evidence |
 |---|---|---|
 | DATA-01 | Three-strike PCR vs existing spot-centred ladder PCR | Compare on the same selected basket and causal decision boundary. Separately vary basket movement; preserve locked display semantics until reviewed. |
-| DATA-02 | Moving 100-point three-strike basket hysteresis | Prior FCW_L/D0/D15_1/D15_2/D20_1/D20_2 historical E/F replay complete; replicate all six and extend to BE30 in COMB-01. No live changes. |
+| DATA-02 | Moving 100-point three-strike basket hysteresis | All six historical basket variants replicated and extended to BE30 in COMB-01. FCW_D15_2 with existing ladder PCR leads all three rows after illustrative 2-point costs; forward comparison pending. No live changes. |
 | DATA-03 | Candle/PCR confirmation consumption | 45→60 s window, 2 s pending polling, 10 s normal polling and timing telemetry were deployed. Verify same-slot retry consumption, actual worker evaluation and commit timestamps, not just pair arrival. |
 | DATA-04 | Freshness, missing data, exact evidence | Fail closed on stale/missing candle, quote, strike, expiry or OI; missing is not zero. Keep exchange time, receipt, persistence and evaluation timestamps distinct. |
 | DATA-05 | Fixed-strike vs moving-basket OI | Attribute flow only over comparable strikes and expiry; do not confuse basket membership changes with OI changes. |
@@ -388,7 +388,7 @@ Keep roadmap priorities, all pending MP-001 gate/horizon/forward work, dynamic P
 
 Every update must include task ID, exact configuration/version, status, code commit, replay report identifier (no credentials/private paths), sample/exclusions, quantitative results, safety checks, known limitations and next action. Do not mark a task Forward validated just because a deployment succeeds. Keep this document current as evidence arrives; do not replace historical reports or rename variants to mask changes.
 
-Next action: qualify the dynamic-basket and FCW candidates individually, run COMB-01, close the candle-consumption evidence gap, and then qualify the four core patterns. Keep MP-001 research independent and continue collecting forward observations without changing the baseline.
+Next action: extract paired trade-retention and full cost sensitivity from completed COMB-01, qualify frozen dynamic-basket/PCR candidates independently on unseen sessions, close the candle-consumption evidence gap, and then qualify the four core patterns. Keep MP-001 research independent and continue collecting forward observations without changing the baseline.
 
 ## Change log
 
@@ -425,6 +425,22 @@ Recorded Row E/F/BE30/FEC and both CEC variants had zero entries/positions/close
 
 **Next:** MRPE-05 MP-002 independently specify and validate V2C vs V2D vs bounded third-attempt and evidence-based re-arm controls; separate discovery from historical/forward testing, compare fixed-wall lifecycle and ACK rule differences, audit early flow false starts, check exact CEC admission blockers (SIG-02/05, PAT-04) and do not relax baseline rules from one day. MRPE-06 live forward validation, MRPE-04 OI context, COMB-01 72-model VM results, DATA-03, four core patterns and all prior tasks remain open. No live changes.
 
+### COMB-01 VM results and CEC decision audit (2026-12-31 IST)
+
+Read-only COMB-01 release 228d3a96, report identifier `nifty-pcr-fcw-combined-20261231-150932`: 50 daily files and summary present; prior FCW E/F identity verified, broker execution false. All 72 configurations recovered from console. Sample: 50 retrospective sessions Sep 28–Dec 29, development 34, later retrospective 15, discovery Dec 29, recent five overlapping the later/discovery groups. All amounts modeled INR, lot 65; cost2 subtracts 2 option points (INR 130) per priced closed trade. DD is gross closed-trade DD, not cost-adjusted. Not actual returns, no aggregate portfolio summation.
+
+| Row | Locked ladder no wall closed / gross / DD / cost2 net | D15_2 ladder no wall closed / gross / DD / cost2 net | D15_2 three-strike no wall gross / DD / cost2 net |
+|---|---|---|---|
+| E | 53 / 7884.50 / 9548.50 / 994.50 | 85 / 33933.25 / 7146.75 / 22883.25 | 27706.25 / 6366.75 / 16786.25 |
+| F | 42 / 3900.00 / 9548.50 / -1560.00 | 74 / 23728.25 / 7185.75 / 14108.25 | 18921.50 / 7501.00 / 9431.50 |
+| BE30 | 42 / 5352.75 / 8453.25 / -107.25 | 74 / 23465.00 / 6051.50 / 13845.00 | 18658.25 / 8482.50 / 9168.25 |
+
+D15_2 ladder NONE ranks first in each row on all 50 by cost2. Gross closed-trade DD reductions vs baseline 25.15%, 24.74%, 28.41%; wins 49/85, 41/74, 40/74. Later retrospective D15_2 three-strike NONE ranks first in each row, cost2 E/F/BE30 12041.25/6467.50/9074.00 vs same-basket ladder 9392.50/3818.75/6425.25. Recent five D20_2 three-strike NONE ranks first in each row (14800.50/13416.00/14777.75). These cohorts overlap and are not untouched validation; do not select live PCR mode from retrospective subgroup rankings. D15_1 three-strike NONE is useful selective comparator (all cost2 19136/10933/10981.75; E/F gross DD 5638.75/5664.75). Locked three-strike NONE cost2 negative in all rows (-7322.25/-3887/-3971.50). Strict FIXED_HOLD_10L_9M D15_2 ladder cut E/F/BE30 closed counts 85/74/74 to 9/8/8 and cost2 net to 841.75/-325/-325. Only 4/12 E and 1/12 each F/BE30 fixed-hold variants positive after cost2. Do not promote this universal entry gate; preserve fixed-wall lifecycle for original attribution, retest and pattern-specific research (WALL-01/04, PAT-01–04).
+
+**COMB-01 next:** freeze D15_2 ladder NONE as primary research comparator, D15_2 three-strike NONE as independent challenger, D20_2 three-strike NONE and D15_1 three-strike NONE as secondary comparators; extract 0/1/2/4 point cost sensitivities, exact trade retention and paired factor contrasts from saved summary before shadow promotion; separately run causal unseen-session validation. No existing engine change or live deployment authorized.
+
+**31 Dec decision recovery (SIG-02 / PAT-04):** 124 E/F decisions and 91 each FEC/CEC in saved session. Recovered 12:30–14:00 subset: E/F PCR rejection 12:48, 12:51, 13:03, 13:06, 13:09, 13:12, 13:15; CEC both variants at 12:48/12:51 failed PCR AND candle_break; 13:03 failed prewall, PCR and fixed_wall_oi_fall_2of3; 13:06 failed prewall, PCR and candle_break; at 13:09 all five other recorded CEC gates true and only PCR false. At 12:54 research Cricket bullish 1 but CEC recorded bullish_cricket false, so distinguish exact worker predicates from research signal. 13:09 is a controlled counterfactual candidate, not proof of admission/fill if PCR changed. CEC remains unchanged; compare PCR modes and causal eligibility independently; full decision history, quote/timing/contract proof and costs still needed. COMB-01 tests native E/F/BE30 only, not CEC. MRPE-05/06, DATA-03, MRPE-04, other pending workstreams unchanged.
+
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
@@ -444,3 +460,4 @@ Recorded Row E/F/BE30/FEC and both CEC variants had zero entries/positions/close
 | 2.4 | 2026-12-31 | Recorded visual deployment receipt and published per-pattern expanders with live/recorded evidence separation; VM acceptance pending. |
 | 2.5 | 2026-12-31 | Recorded expander deployment receipt; corrected basket/PCR attribution and published 72-model COMB-01 research runner, VM replay pending. |
 | 2.6 | 2026-12-31 | Recorded recovered three-day read-only audit; MP-002 third-attempt discovery, PAT-04 structural events, OI flow and zero OI shadow entries; exact rejection audit and independent qualification pending. |
+| 2.7 | 2026-12-31 | Recorded completed COMB-01 72-model results, primary/challenger research comparators, fixed-hold rejection and CEC gate evidence; paired/forward qualification remains pending. |
