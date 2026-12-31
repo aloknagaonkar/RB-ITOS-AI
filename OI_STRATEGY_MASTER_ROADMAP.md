@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.8 | **Baseline date:** 2027-01-01 (IST)  
+**Version:** 2.9 | **Baseline date:** 2027-01-01 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -449,6 +449,10 @@ User VM reported D15_SHADOW_DEPLOYMENT_PASS for e621f40014b5f674aedf2094bffb02e7
 
 **MP-002-CEC-01:** future separate counterfactual Assisted CEC entry/exit qualification at ACK3/4/5, exact worker gates, PCR/Cricket alternatives, priced option samples and costs. Recorded decision overlap is not this qualification. **MP-002-FWD-01:** unseen-session forward observation after retrospective qualification, before any deployment. Preserve MP-001 policy, FEC/CEC workers, MRPE-04/06, fixed-wall lifecycle, four pattern research and all earlier roadmap items.
 
+### COMB-01 / PCR-RECENT-01 — three-session matched PCR qualification (2027-01-01 IST)
+
+[Research release d65803e4](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/d65803e4d0d8f77ac27ba7c8460097138481053a) on `research/nifty-oi-d15-pcr-three-session-v1`: exact dates 29, 30, 31 Dec 2026, both D15_2 ladder and three-strike PCR, fixed-wall gate NONE, separate E/F/BE30 state and original COMB-01 causal pairs/entry/exit rules. Require 29 Dec full two-mode decision, shift, trade and open-position identity with archived COMB-01. Report per-day and combined modeled gross/cost0/1/2/4 INR, unpriced/open entries, retained winners, avoided losses, additional trades, exact original entry wall and reasons for changed admissions. Locally passed embedded comparator checks and 10 original COMB-01 tests; VM replay pending. Separate CEC recorded-gate diagnostic changes only PCR on exact worker sample and original fixed opening basket, including 31 Dec 13:09; no CEC simulated admission, profitability or gate relaxation. Keep Ladder D15 shadow current, no new shadow deployment from this test. Unseen-session comparison, independent FEC/CEC replays and regime-conditioned PCR research remain open. Preserve priority 2 fixed-wall lifecycle and MP-002 qualification.
+
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
@@ -470,3 +474,4 @@ User VM reported D15_SHADOW_DEPLOYMENT_PASS for e621f40014b5f674aedf2094bffb02e7
 | 2.6 | 2026-12-31 | Recorded recovered three-day read-only audit; MP-002 third-attempt discovery, PAT-04 structural events, OI flow and zero OI shadow entries; exact rejection audit and independent qualification pending. |
 | 2.7 | 2026-12-31 | Recorded completed COMB-01 72-model results, primary/challenger research comparators, fixed-hold rejection and CEC gate evidence; paired/forward qualification remains pending. |
 | 2.8 | 2027-01-01 | Recorded adaptive D15 shadow and monitor deployment receipts; published isolated MP-002 three-policy validation, VM and unseen-session results pending. |
+| 2.9 | 2027-01-01 | Published paired D15 PCR replay for 29/30/31 December and exact recorded CEC gate diagnostic; VM results pending. |
