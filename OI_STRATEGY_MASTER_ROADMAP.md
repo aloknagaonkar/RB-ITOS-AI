@@ -1,7 +1,7 @@
 # OI Strategy Master Roadmap
 
 **Project:** RB-ITOS-AI — NIFTY Three-Strike OI Analysis  
-**Version:** 2.7 | **Baseline date:** 2026-12-31 (IST)  
+**Version:** 2.8 | **Baseline date:** 2027-01-01 (IST)  
 **Scope:** Research, observation and shadow modeling only. This document does not authorize broker orders, live execution, or modification of existing strategy rules.
 
 ## 1. Objective and boundaries
@@ -441,6 +441,14 @@ D15_2 ladder NONE ranks first in each row on all 50 by cost2. Gross closed-trade
 
 **31 Dec decision recovery (SIG-02 / PAT-04):** 124 E/F decisions and 91 each FEC/CEC in saved session. Recovered 12:30–14:00 subset: E/F PCR rejection 12:48, 12:51, 13:03, 13:06, 13:09, 13:12, 13:15; CEC both variants at 12:48/12:51 failed PCR AND candle_break; 13:03 failed prewall, PCR and fixed_wall_oi_fall_2of3; 13:06 failed prewall, PCR and candle_break; at 13:09 all five other recorded CEC gates true and only PCR false. At 12:54 research Cricket bullish 1 but CEC recorded bullish_cricket false, so distinguish exact worker predicates from research signal. 13:09 is a controlled counterfactual candidate, not proof of admission/fill if PCR changed. CEC remains unchanged; compare PCR modes and causal eligibility independently; full decision history, quote/timing/contract proof and costs still needed. COMB-01 tests native E/F/BE30 only, not CEC. MRPE-05/06, DATA-03, MRPE-04, other pending workstreams unchanged.
 
+### Adaptive basket deployment receipt and MP-002 qualification (2027-01-01 IST)
+
+User VM reported D15_SHADOW_DEPLOYMENT_PASS for e621f40014b5f674aedf2094bffb02e70e3a4434 and D15_MONITOR_DEPLOYMENT_PASS for bc08abb5997afa5904ef725fa69cdd19b14c23a7. FCW_D15_2 + ladder PCR / no fixed-wall hold gate runs independently in shadow for adaptive Row E/F/BE30, legacy retained. Unified Trade Monitor integration passed 24 UI regression tests and staged build; broker execution false, protected services unchanged. Outside-session deployment receipts are not unseen-session performance evidence; first fresh-session adaptive data, original wall attribution, actual basket shifts and matched legacy/adaptive forward results still need validation. Historical paired factor and sensitivity review and fixed-wall lifecycle work remain open.
+
+**MRPE-05 / MP-002-QUAL-01:** [Research release 2cc50db8](https://github.com/aloknagaonkar/RB-ITOS-AI/commit/2cc50db86905d9a0693c7343b1dff80f82fabd5d) published on `research/nifty-oi-mp002-qualification-v1`. Synthetic third-attempt, cutoff and original-policy isolation regression passed; 9 existing qualified MP-001 tests passed locally. VM replay pending; no historical qualification claimed. Freeze the exact prior 50 verified sessions (48 excluding 29/30 Dec shown separately) and separate the 31 Dec discovery case. Compare max 2, max 3, unlimited attempts, all with 13:30 IST cutoff for new ACK1, original reflected PURE_OI rules fixed. Report stage counts, invalidations, attempt distributions and observed MFE/MAE (not fills), with independent mirrored Cricket timing comparator. Require exact historical MP-001 baseline identity and saved discovery audit identity; reconcile 31 Dec recorded MRPE events and report exact CEC observation overlap if archives exist. Do not promote on one session or equate reflection with validated bullish trading rules.
+
+**MP-002-CEC-01:** future separate counterfactual Assisted CEC entry/exit qualification at ACK3/4/5, exact worker gates, PCR/Cricket alternatives, priced option samples and costs. Recorded decision overlap is not this qualification. **MP-002-FWD-01:** unseen-session forward observation after retrospective qualification, before any deployment. Preserve MP-001 policy, FEC/CEC workers, MRPE-04/06, fixed-wall lifecycle, four pattern research and all earlier roadmap items.
+
 | Version | Date (IST) | Change |
 |---|---|---|
 | 1.0 | 2026-12-30 | Consolidated all identified OI research, operational gaps, qualification criteria and independent HILEGA boundaries into one master roadmap. |
@@ -461,3 +469,4 @@ D15_2 ladder NONE ranks first in each row on all 50 by cost2. Gross closed-trade
 | 2.5 | 2026-12-31 | Recorded expander deployment receipt; corrected basket/PCR attribution and published 72-model COMB-01 research runner, VM replay pending. |
 | 2.6 | 2026-12-31 | Recorded recovered three-day read-only audit; MP-002 third-attempt discovery, PAT-04 structural events, OI flow and zero OI shadow entries; exact rejection audit and independent qualification pending. |
 | 2.7 | 2026-12-31 | Recorded completed COMB-01 72-model results, primary/challenger research comparators, fixed-hold rejection and CEC gate evidence; paired/forward qualification remains pending. |
+| 2.8 | 2027-01-01 | Recorded adaptive D15 shadow and monitor deployment receipts; published isolated MP-002 three-policy validation, VM and unseen-session results pending. |
