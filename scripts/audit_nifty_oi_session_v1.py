@@ -269,7 +269,7 @@ def main():
             emit("SESSION",day,sm)
             for x in ps:emit("PHASE_BLOCK",day,x)
             for name,models in (("MP001",mp),("MP002_EXPLORATORY",mirror)):
-                for key,r in models.items():emit(name,day,dict(policy=key,**r))
+                for key,r in models.items():emit(name,day,{**r,"policy":key})
             for x in flow:emit("FLOW_SIGN",day,x)
             if day==DAYS[-1]:
                 for x in wall:
@@ -285,8 +285,13 @@ def main():
                     elif key=="entry_attribution":emit("ATTRIBUTION",day,s)
                     else:emit("E08",day,dict(status=s.get("status"),table_counts={k:len(v) for k,v in s.get("tables",{}).items()},unavailable=s.get("unavailable")))
         except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as e:
-            summary[day]={"unavailable":type(e).__name__+":"+str(e)}
-            emit("SESSION_UNAVAILABLE",day,summary[day])
+            error=type(e).__name__+":"+str(e)
+            if day in summary:
+                summary[day]["console_reporting_error"]=error
+                emit("REPORT_SAVED_CONSOLE_ERROR",day,{"error":error})
+            else:
+                summary[day]={"unavailable":error}
+                emit("SESSION_UNAVAILABLE",day,summary[day])
     write_atomic(out/"summary.json",dict(model="NIFTY_OI_SESSION_DISCOVERY_AUDIT_V1",discovery_only=True,
           broker_execution_enabled=False,days=summary,
           notes=["Causal pairs use 60s deadline; archived worker status is not a replay fill.",
