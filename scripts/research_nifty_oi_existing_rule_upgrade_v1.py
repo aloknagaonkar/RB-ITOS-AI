@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Offline factorial comparison using the pinned native V2 trade ledger.
+No service, deployment, broker, or production output writes.
+"""
+import argparse
+import hashlib
+import json
+import math
+import sys
+from collections import Counter
+from datetime import timedelta
+from pathlib import Path
+
+SOURCE = "scripts/generate_nifty_three_strike_backtest_ledger_v2.py"
+SERVICE = "backend/market_lab/nifty_three_strike_oi_service_v1.py"
+PINS = {SOURCE:"8162ec8a8236cf8b8b59d82fb7801a5da54ce822",
+        SERVICE:"aa3a0a6bdd96c62dc61e7c8c8d77ad0cc2647393"}
+FACTORS = {0:(False,False,False),1:(True,False,False),2:(False,True,False),
+           3:(False,False,True),4:(True,True,False),5:(True,False,True),
+           6:(False,True,True),7:(True,True,True)}
+SIDES = {"support":("put",1),"resistance":("call",-1)}
+BASE = {"native":"baseline","row_e":"finalized_row_e"}
+BUY = ("BUY CALL (CE)","BUY PUT (PE)")
+
+def check(ok,msg):
+    if not ok: raise RuntimeError(msg)
+
+def blob(p):
+    b=p.read_bytes()
+    return hashlib.sha1(("blob %d\0"%len(b)).encode()+b).hexdigest()
+
+def replace_once(src,a,b):
+    check(src.count(a)==1,"NATIVE_SOURCE_ANCHOR_MISMATCH: "+a[:100])
+    return src.replace(a,b,1)
+
+def identity(snap):
+    out={}
+    for c in snap["catalog"]:
+        k=c["strike"];side=c["side"]
+        if side in ("CE","PE"):
+            d=out.setdefault(k,{})
+            d[side]=c["key"] if side not in d else None
+    return {k:(v["CE"],v["PE"]) for k,v in out.items()
+            if v.get("CE") and v.get("PE")}
+
+def ratio(row,keys,k):
+    ks=(k-50,k,k+50)
+    ladder={x["strike"]:x for x in row["ladder"]}
+    if not all(x in ladder and x in keys for x in ks):return None
+    ce=[ladder[x]["call_oi"] for x in ks];pe=[ladder[x]["put_oi"] for x in ks]
+    if any(v is None for v in ce+pe) or sum(ce)<=0:return None
+    return sum(pe)/sum(ce)
+
+def pcr_pass(v,d):
+    return v is not None and (v>=.90 if d=="BULLISH" else v<=1.15)
+
+class Experiment:
+    def __init__(self,svc):
+        self.svc=svc; self.reset();self.audit=Counter();self.signals=[];self.coverage=Counter();self.exit_missing=[]
+    def reset(self):
+        self.hist=[];self.prev={};self.locks={};self.day=None
+    def established(self,side,only=None):
+        leg,sign=SIDES[side];r,keys,bar=self.hist[-1];seq=self.hist[-4:]
+        if len(seq)!=4:return []
+        choices=[]
+        for x in r["ladder"]:
+            k=x["strike"]
+            if k not in keys or (only is not None and k!=only):continue
+            good=True
+            for q,ids,b in seq:
+                y=next((z for z in q["ladder"] if z["strike"]==k),None)
+                if (not b or ids.get(k)!=keys[k] or not y or y[leg+"_oi"] is None or
+                    y[leg+"_oi"]<1000000 or sign*(q["spot"]-k)<=0 or sign*(b["close"]-k)<=0):
+                    good=False;break
+            if good:
+                choices.append(dict(strike=k,oi=x[leg+"_oi"],change=x[leg+"_chg"],distance=abs(r["spot"]-k),role="ESTABLISHED_9M"))
+        return sorted(choices,key=lambda x:(x["distance"],-x["oi"],x["strike"]))[:1]
+    def lock_update(self,mode,prior,q,keys,bar):
+        lock=self.locks.get(mode); svc=self.svc
+        if not prior or not bar:
+            self.locks.pop(mode,None);return None
+        p,pk,pb=self.hist[-2]; t=svc.stamp(q["time"])
+        if not pb:
+            self.locks.pop(mode,None);return None
+        if lock:
+            k=lock["wall"]["strike"];sign=lock["sign"]
+            if (keys.get(k)!=lock["keys"] or sign*(q["spot"]-k)<=0 or sign*(bar["close"]-k)<=0 or
+                (t-lock["time"]).total_seconds()>900):
+                self.audit["lock_invalidated_or_expired"]+=1;lock=None
+            else:
+                new="support" if sign==1 else "resistance"
+                if t>lock["time"] and sign*(bar["open"]-k)>=0 and 0<=sign*(bar["low" if sign==1 else "high"]-k)<=20 and sign*(bar["close"]-bar["open"])>0:
+                    lock["retest"]=True
+                # Retest + established opposite-side OI ends the transition.
+                if lock.get("retest") and any(x["strike"]==k for x in self.established(new,only=k)):
+                    self.audit["lock_confirmed"]+=1;lock=None
+                else:
+                    self.locks[mode]=lock;return lock
+        for old,sign in (("resistance",1),("support",-1)):
+            w=svc.wall_at(prior,old)
+            if not w:continue
+            k=w["strike"]
+            if (k in keys and keys[k]==pk.get(k) and sign*(p["spot"]-k)<0 and sign*(pb["close"]-k)<0
+                and sign*(q["spot"]-k)>0 and sign*(bar["close"]-k)>0):
+                lock=dict(wall=w,sign=sign,time=t,keys=keys[k],retest=False)
+                self.audit["lock_created"]+=1;break
+        self.locks[mode]=lock
+        return lock
+    def rows(self,row,snap,bar,day,real_ohlc):
+        svc=self.svc
+        if self.day!=day or (self.hist and not svc.consecutive(row,self.hist[-1][0])):
+            self.reset();self.day=day
+        keys=identity(snap)
+        self.hist.append((row,keys,bar))
+        self.hist=self.hist[-4:]
+        self.coverage[(day,"rows")]+=1
+        if real_ohlc and bar:self.coverage[(day,"original_ohlc_rows")]+=1
+        if bar:self.coverage[(day,"any_ohlc_rows")]+=1
+        out={0:row}
+        prevraw=self.hist[-2][0] if len(self.hist)>1 else None
+        changes=[row["change"] if prevraw else None]
+        if prevraw:
+            changes.append(prevraw["change"])
+            if len(self.hist)>2:changes.append(self.hist[-3][0]["change"])
+        hit=svc.cricket_hit(changes);d=hit["direction"]
+        check(svc.cricket(changes)==row["signal"],"NATIVE_CRICKET_PARITY")
+        check(svc.commentary(row,prevraw,hit,"ITM")["recommendation"]==row["recommendations"]["ITM"],"NATIVE_ADVISORY_PARITY")
+        original_level=svc.level_context
+        for v,(walls,pcr,lifecycle) in FACTORS.items():
+            if v==0:continue
+            q=dict(row); prior=self.prev.get(v)
+            if walls:
+                for side in SIDES:
+                    established=self.established(side)
+                    if established:q[side]=established
+            lock=self.lock_update(v,prior,q,keys,bar) if lifecycle else None
+            def level(a,b,direction):
+                result=original_level(a,b,direction)
+                # Preserve a native bounce/rejection and any native setup.
+                # Rescue only a lost break context, never invent a Cricket signal.
+                if (result[0] is None and lock and direction==("BULLISH" if lock["sign"]==1 else "BEARISH")
+                    and svc.wall_at(a,"support") and svc.wall_at(a,"resistance")):
+                    ref=dict(lock["wall"],distance=abs(a["spot"]-lock["wall"]["strike"]))
+                    return ("Chhat Tooti" if lock["sign"]==1 else "Farsh Toota",ref,ref["distance"])
+                return result
+            setup,ref,_=level(q,prior,d)
+            ladder=q.get("pcr");local=ratio(q,keys,ref["strike"]) if ref else None
+            # Conservative PCR confirmation: retain ladder gate, require local
+            # agreement only when the native ladder and local evidence exist.
+            # Missing local data falls back to native behavior; report coverage.
+            if pcr and d and ref:
+                if local is None:self.audit["pcr_local_unavailable"]+=1
+                elif ladder is None:self.audit["pcr_ladder_unavailable"]+=1
+                else:
+                    self.audit["pcr_pair_available"]+=1
+                    if pcr_pass(ladder,d) and not pcr_pass(local,d):
+                        q["pcr"]=local;self.audit["pcr_disagreement_veto"]+=1
+            try:
+                svc.level_context=level
+                ci=svc.commentary(q,prior,hit,"ITM")
+                ca=svc.commentary(q,prior,hit,"ATM")
+            finally:svc.level_context=original_level
+            q["break_context"]=dict(direction=d,setup=setup,wall=ref) if setup in ("Chhat Tooti","Farsh Toota") else None
+            q["market_commentary"]=ci;q["market_commentary_atm"]=ca
+            q["recommendations"]={"ITM":ci["recommendation"],"ATM":ca["recommendation"]}
+            q["research_pcr"]={"ladder":ladder,"local":local,"gate_input":q["pcr"]}
+            if v==2:
+                native=row["market_commentary"]
+                check(all(ci[k]==native[k] for k in ("gate_1_level","gate_2_signal","gate_3_oi_reaction")),"PCR_CHANGED_NATIVE_NONPCR_GATES")
+                check(all(ci["recommendation"][k]==native["recommendation"][k] for k in ("strike","side","stop","target","ltp")),"PCR_CHANGED_NATIVE_CONTRACT_OR_EXIT")
+                check(ci["recommendation"]["action"] not in BUY or native["recommendation"]["action"] in BUY,"PCR_VETO_CREATED_ADVISORY")
+            self.prev[v]=q;out[v]=q
+            check(q["signal"]==row["signal"] and q["difference"]==row["difference"],"NON_TARGET_RULE_CHANGED")
+        return out
+
+    def signal(self,day,slot,vid,row,ok,ent,open_trade):
+        if not row.get("signal"):return
+        r=row["recommendations"]["ITM"]
+        self.signals.append(dict(day=day,time=slot.isoformat(),variant=vid,
+              direction=row["signal"]["direction"],score=row["signal"]["score"],action=r["action"],reason=r["reason"],
+              rule_allowed=bool(ok),entered=bool(ent),open_position=bool(open_trade),
+              pcr=row.get("research_pcr",{"ladder":row.get("pcr")}),
+              support=self.svc.wall_at(row,"support"),resistance=self.svc.wall_at(row,"resistance")))
+
+def patch_native(src,out,reference):
+    src=replace_once(src,'OUT_DIR = ROOT / "data/live-observation/nifty-three-strike-oi"',f'OUT_DIR = Path({str(out)!r})')
+    src=replace_once(src,'JSON_OUT = OUT_DIR / "backtest_trade_ledger_v2.json"', 'JSON_OUT = OUT_DIR / '+repr("native_reference.json" if reference else "factorial_ledger.json"))
+    src=replace_once(src,'OHLC_MAP = load_ohlc_map()', 'OHLC_MAP = load_ohlc_map()\nORIGINAL_OHLC_DAYS = set(OHLC_MAP)')
+    # Separate exact native-reference pass from the augmented pass.
+    addition='\nVARIANTS = [v for v in VARIANTS if v[0] in ("baseline","finalized_row_e")]\n'
+    if not reference:
+        addition+='VARIANTS += [(f"{p}_V{v}",f"{p} V{v}","Factorial research") for p in ("native","row_e") for v in range(1,8)]\n'
+    src=replace_once(src,'def allow_variant(',addition+'\ndef allow_variant(')
+    src=replace_once(src,'    cur = conn.cursor()', '    conn.execute("PRAGMA query_only=ON")\n    cur = conn.cursor()')
+    src=replace_once(src,'        for se in act_s: se.pop("_dt", None)','        for se in act_s: se.pop("_dt", None)\n        for vid, ot in open_t.items():\n            if ot: UNCLOSED.append((day_str,vid,ot["entry_time"]))')
+    # Flag the native exit's missing-quote substitution instead of silently treating it as evidence.
+    src=replace_once(src,'        i_ex = get_option_ltp(obs_snap, ot["itm_strike"], ot["side"]) or ot["itm_entry_ltp"]',
+       '        raw_i = get_option_ltp(obs_snap, ot["itm_strike"], ot["side"])\n        ot["missing_itm_exit_quote"] = not bool(raw_i)\n        i_ex = raw_i or ot["itm_entry_ltp"]')
+    if reference:return src
+    src=replace_once(src,'                rows.append(row)\n                spot, n_ist', '                rows.append(row)\n                native_row = row\n                bar = OHLC_MAP.get(day_str, {}).get((slot-timedelta(minutes=3)).strftime("%H:%M"))\n                variants = EXP.rows(row,best[2],bar,day_str,day_str in ORIGINAL_OHLC_DAYS)\n                spot, n_ist')
+    src=replace_once(src,'                    for vid, _, _ in VARIANTS:\n                        if vid == "finalized_row_e":',
+       '                    for vid, _, _ in VARIANTS:\n                        row = variants[int(vid.rsplit("V",1)[1])] if "_V" in vid else native_row\n                        ri, ra = row["recommendations"]["ITM"], row["recommendations"]["ATM"]\n                        sname = ri["reason"].split(":")[0].strip()\n                        if vid == "finalized_row_e" or vid.startswith("row_e_V"):')
+    src=replace_once(src,'                        tid = None\n                        if ent:', '                        EXP.signal(day_str,slot,vid,row,ok,ent,open_t[vid] is not None)\n                        tid = None\n                        if ent:')
+    return src
+
+def summary(trades):
+    good=[t for t in trades if not t.get("missing_itm_exit_quote")]
+    pnl=[t["itm_pnl"] for t in good]; wins=sum(p>0 for p in pnl)
+    gain=sum(p for p in pnl if p>0);loss=-sum(p for p in pnl if p<0)
+    equity=peak=dd=0
+    for p in pnl:
+        equity+=p;peak=max(peak,equity);dd=max(dd,peak-equity)
+    return dict(trades=len(trades),priced_trades=len(good),missing_exit=len(trades)-len(good),wins=wins,
+                win_rate=round(100*wins/len(pnl),2) if pnl else None,
+                profit_factor=round(gain/loss,3) if loss else None,
+                net_itm_gross=round(sum(pnl),2),max_closed_trade_drawdown=round(dd,2),
+                net_spot_points=round(sum(t["spot_pts"] for t in good),2))
+
+def main():
+    a=argparse.ArgumentParser();a.add_argument("--repo",type=Path,required=True);a.add_argument("--out",type=Path,required=True)
+    a.add_argument("--self-test",action="store_true");args=a.parse_args()
+    repo=args.repo.resolve();out=args.out.resolve()
+    check(not out.is_relative_to(repo),"OUTPUT_MUST_BE_OUTSIDE_REPO")
+    for f,pin in PINS.items():check(blob(repo/f)==pin,"SOURCE_PIN_MISMATCH "+f)
+    sys.path.insert(0,str(repo/"backend"))
+    from market_lab import nifty_three_strike_oi_service_v1 as svc
+    src=(repo/SOURCE).read_text()
+    for reference in (True,False):compile(patch_native(src,out,reference),SOURCE,"exec")
+    print("NATIVE_SOURCE_PINS_AND_PATCH_ANCHORS_PASS",flush=True)
+    if args.self_test:return
+    check(not out.exists(),"OUTPUT_ALREADY_EXISTS")
+    out.mkdir(mode=0o700,parents=True)
+    exp=Experiment(svc);results=[];unclosed=[]
+    for reference in (True,False):
+        ctx={"__file__":str(repo/SOURCE),"__name__":"research_native","EXP":exp,"UNCLOSED":[]}
+        exec(compile(patch_native(src,out,reference),str(repo/SOURCE),"exec"),ctx)
+        print("RUNNING", "NATIVE_REFERENCE" if reference else "FACTORIAL",flush=True)
+        results.append(ctx["run_backtest"]());unclosed.append(ctx["UNCLOSED"])
+    ref,res=results
+    for v in BASE.values():
+        check(ref["trades_by_variant"][v]==res["trades_by_variant"][v],"BASELINE_TRADE_PARITY_FAILED "+v)
+        check([x for x in unclosed[0] if x[1]==v]==[x for x in unclosed[1] if x[1]==v],"BASELINE_UNCLOSED_PARITY_FAILED "+v)
+    check(ref["signals"]==res["signals"],"BASELINE_SIGNAL_LEDGER_PARITY_FAILED")
+    print("NATIVE_AND_ROW_E_BASELINE_TRADE_PARITY_PASS",flush=True)
+    trades=res["trades_by_variant"]
+    days=sorted({d for d,k in exp.coverage})
+    groups={"ALL":days,"THROUGH_2026_12_30":[d for d in days if d<="2026-12-30"],
+            "DEC31_JAN01":[d for d in days if d in ("2026-12-31","2027-01-01")]}
+    report={"model":"EXISTING_RULE_FACTORIAL_V1","baseline_parity":True,"source_pins":PINS,
+            "policy":"9m established fallback tactical; local PCR veto only on known disagreement; 15m causal lost-break recovery; native exit functions; gross sampled premiums, not fills",
+            "coverage":{d:{k:n for (day,k),n in exp.coverage.items() if day==d} for d in days},
+            "audit":dict(exp.audit),"unclosed":unclosed[1],"groups":{}}
+    for group,ds in groups.items():
+        report["groups"][group]={}
+        for profile,b in BASE.items():
+            stats={}
+            for v in FACTORS:
+                vid=b if v==0 else f"{profile}_V{v}"
+                selected=[t for t in trades[vid] if t["session_date"] in ds]
+                s=summary(selected);s["advisory_buys"]=sum(x["action"] in BUY for x in exp.signals if x["variant"]==vid and x["day"] in ds)
+                s["entries"]=sum(x["entered"] for x in exp.signals if x["variant"]==vid and x["day"] in ds)
+                stats[f"V{v}"]=s
+            for s in stats.values():s["delta_gross_vs_v0"]=round(s["net_itm_gross"]-stats["V0"]["net_itm_gross"],2)
+            report["groups"][group][profile]=stats
+    report["daily"]={}
+    for day in days:
+        report["daily"][day]={}
+        for profile,b in BASE.items():
+            baseline={x["time"] for x in exp.signals if x["day"]==day and x["variant"]==b and x["entered"]}
+            daily={}
+            for v in FACTORS:
+                vid=b if v==0 else f"{profile}_V{v}"
+                entries={x["time"] for x in exp.signals if x["day"]==day and x["variant"]==vid and x["entered"]}
+                daily[f"V{v}"]=dict(summary([t for t in trades[vid] if t["session_date"]==day]),
+                                    added_entry_times=sorted(entries-baseline),removed_entry_times=sorted(baseline-entries))
+            report["daily"][day][profile]=daily
+    windows=(("2026-12-31","12:15","13:15"),("2027-01-01","09:30","10:15"))
+    report["focus_windows"]=[dict(day=day,start=start,end=end,
+         signals=[x for x in exp.signals if x["day"]==day and start<=x["time"][11:16]<=end])
+         for day,start,end in windows]
+    (out/"signal_attribution.json").write_text(json.dumps(exp.signals,indent=2))
+    (out/"summary.json").write_text(json.dumps(report,indent=2))
+    for group,profiles in report["groups"].items():
+        print("\n",group)
+        for profile,stats in profiles.items():
+            for v,s in stats.items():print(profile,v,json.dumps(s,separators=(",",":")))
+    print("EXISTING_RULE_FACTORIAL_COMPLETE",out,flush=True)
+
+if __name__=="__main__":main()
